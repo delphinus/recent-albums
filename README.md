@@ -63,6 +63,16 @@ Music.app は曲ごとの累計の再生回数しか持たず、いつ聴いた�
 `~/Library/Application Support/recent-albums/playcounts/` に取り、前月初めの控えとの差をその月の回数とする。
 途中で飛ばした曲は Music.app が数えないので、こちらでも数えない。
 
+曲を消して入れ直すと (視聴版を購入版に差し替えるなど)、persistentID が変わって控えと結び付かなくなる。
+新しい曲を入れたら、古い曲を消す前に `replace` を流す。古い曲の再生回数・最後に再生した日・ラブなどを新しい曲へ写し、
+対応を `~/Library/Application Support/recent-albums/replaced.json` に残す。控えを読むときは古い persistentID を
+新しいものに読み替えるので、写した回数がその月に聴いた回数として数えられることはない。追加日は写せない。
+
+```sh
+python3 monthly_top.py replace <古い persistentID>:<新しい persistentID> ...
+python3 monthly_top.py replace --map pairs.json   # {"<古い>": "<新しい>", ...}
+```
+
 控えが月の 1 日ちょうどに取れていないとき (Mac が寝ていた等) は、1 日に最も近い控えを使う。両端のどちらかが
 3 日より離れていれば、プレイリスト名に実際の期間を添える (例: 「2026-08 Monthly Top (8/24〜)」)。
 

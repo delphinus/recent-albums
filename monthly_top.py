@@ -4,6 +4,7 @@
     python3 monthly_top.py snapshot [--date YYYY-MM-DD]  # 再生回数の控えだけ取る
     python3 monthly_top.py build YYYY-MM [--notify] [--dry-run]
     python3 monthly_top.py import-tsv <tracks.tsv> --date YYYY-MM-DD
+    python3 monthly_top.py replace OLD:NEW ... [--map pairs.json]  # 消して入れ直す曲の記録を引き継ぐ
 
 Music.app は曲ごとの累計の再生回数しか持たず、いつ聴いたかの履歴は持たない。そこで月初に累計の
 控え (persistentID → 回数) を取っておき、前月初めの控えとの差をその月の再生回数とみなす。
@@ -16,6 +17,10 @@ server.py と同じく、プレイリスト「DJ Mix」に入っているか、�
 
 控えは月の 1 日ちょうどに取れるとは限らない (Mac が寝ていれば起きたときに回る)。期間の両端には
 1 日に最も近い控えを使い、どちらかが EDGE_DAYS 日より離れていれば、プレイリスト名に実際の期間を添える。
+
+曲を消して入れ直すと (視聴版を購入版に差し替えるなど) persistentID が変わる。そのままでは、新しい曲に
+写した再生回数がまるごとその月に聴いた回数に見えてしまう。replace で古い曲から新しい曲へ再生の記録を写し、
+対応を REPLACED_FILE に残しておく。控えを読むときに古い persistentID を新しいものに読み替える。
 """
 
 import argparse
@@ -37,6 +42,8 @@ TOP_DIR = STATE_DIR / "top"
 YEAR_DIR = TOP_DIR / "year"
 # 手で外した曲 ({persistentID: 理由})。プレイリストから外した曲が、作り直しや年間の集計で戻らないようにする
 EXCLUDE_FILE = STATE_DIR / "exclude.json"
+# 消して入れ直した曲 ({古い persistentID: 新しい persistentID})。replace が書く
+REPLACED_FILE = STATE_DIR / "replaced.json"
 CONF_DIR = Path.home() / ".config/recent-albums"
 
 FOLDER = "[! Monthly Top]"
@@ -126,8 +133,34 @@ def nearest(target: date, cands: list[date]) -> date | None:
     return min(cands, key=lambda d: (abs((d - target).days), d)) if cands else None
 
 
+def replaced() -> dict[str, str]:
+    try:
+        return json.loads(REPLACED_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def resolve(pid: str, rep: dict[str, str]) -> str:
+    """入れ替えを辿って、今の persistentID にする。2 回入れ替えた曲 (視聴版 → 配信 → CD) も辿る。"""
+    seen = set()
+    while pid in rep and pid not in seen:
+        seen.add(pid)
+        pid = rep[pid]
+    return pid
+
+
 def load_counts(d: date) -> dict[str, int]:
-    return json.loads((SNAP_DIR / f"{d.isoformat()}.json").read_text())["counts"]
+    counts = json.loads((SNAP_DIR / f"{d.isoformat()}.json").read_text())["counts"]
+    rep = replaced()
+    if not rep:
+        return counts
+    out: dict[str, int] = {}
+    for pid, n in counts.items():
+        p = resolve(pid, rep)
+        # 入れ替えの途中で取った控えには古い曲と新しい曲が両方居る。新しい曲には古い曲の回数を写して
+        # あるので、足さずに大きいほうを取る
+        out[p] = max(out.get(p, 0), n)
+    return out
 
 
 def is_dj_mix(t: dict, dj_ids: set[str]) -> bool:
@@ -157,9 +190,11 @@ def period_plays(start: date, end: date, lib: dict) -> dict[str, tuple[int, dict
 
 def excluded() -> set[str]:
     try:
-        return set(json.loads(EXCLUDE_FILE.read_text()))
+        pids = json.loads(EXCLUDE_FILE.read_text())
     except (OSError, ValueError):
         return set()
+    rep = replaced()
+    return {resolve(p, rep) for p in pids}
 
 
 def rank(plays: dict[str, tuple[int, dict]], lib: dict, limit: int = LIMIT) -> list[dict]:
@@ -312,6 +347,41 @@ def build_year(year: str, dry_run: bool, lib: dict | None = None) -> dict | None
     return top
 
 
+def replace(pairs: dict[str, str]):
+    """古い曲から新しい曲へ再生の記録を写し、対応を REPLACED_FILE に足す。
+
+    古い曲を消す前に呼ぶ (Music.app から古い曲の記録を読むため)。何度流しても同じ結果になる。
+    """
+    if not pairs:
+        sys.exit("入れ替える曲が無い")
+    rep = replaced()
+    for old, new in pairs.items():
+        if old == new or resolve(new, rep | pairs) != new:
+            sys.exit(f"入れ替えが循環する: {old} → {new}")
+    ensure_music()
+    tmp = STATE_DIR / "replace.tmp.json"
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(list(pairs.items())))
+    try:
+        out = subprocess.run(["osascript", "-l", "JavaScript", str(HERE / "replace.js"), str(tmp)],
+                             capture_output=True, text=True, timeout=600, check=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+    res = json.loads(out.stdout)
+    for r in res:
+        if r["ok"]:
+            print(f"  {r['old']} → {r['new']}  {r['playedCount']:3} 回  {r['name']}", file=sys.stderr)
+    if bad := [r for r in res if not r["ok"]]:
+        for r in bad:
+            print(f"  失敗 {r['old']} → {r['new']}: {r['error']}", file=sys.stderr)
+        sys.exit(f"{len(bad)} 曲で写せなかったので、対応は記録していない")
+    rep.update(pairs)
+    tmp = REPLACED_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rep, indent=1))
+    tmp.replace(REPLACED_FILE)
+    print(f"{REPLACED_FILE.name}: {len(pairs)} 曲を記録 (計 {len(rep)} 曲)", file=sys.stderr)
+
+
 def read_conf(name: str) -> str:
     try:
         return (CONF_DIR / name).read_text().strip()
@@ -378,6 +448,9 @@ def main():
     t = sub.add_parser("import-tsv")
     t.add_argument("tsv", type=Path)
     t.add_argument("--date", type=date.fromisoformat, required=True)
+    r = sub.add_parser("replace", help="消して入れ直す曲の再生の記録を、古い曲から新しい曲へ引き継ぐ")
+    r.add_argument("pairs", nargs="*", metavar="OLD:NEW", help="古い persistentID と新しい persistentID")
+    r.add_argument("--map", type=Path, help="{古い persistentID: 新しい persistentID} の JSON")
     a = p.parse_args()
     if a.cmd == "monthly":
         monthly()
@@ -387,6 +460,14 @@ def main():
         build(a.month, a.notify, a.dry_run, stats_only=a.stats_only)
     elif a.cmd == "year":
         build_year(a.year, a.dry_run)
+    elif a.cmd == "replace":
+        pairs = json.loads(a.map.read_text()) if a.map else {}
+        for x in a.pairs:
+            old, sep, new = x.partition(":")
+            if not sep or not old or not new:
+                sys.exit(f"OLD:NEW の形で渡す: {x}")
+            pairs[old] = new
+        replace(pairs)
     else:
         import_tsv(a.tsv, a.date)
 
