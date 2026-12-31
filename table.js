@@ -82,8 +82,17 @@ const SongTable = (() => {
   function menu(el, onChange) {
     // 開くたびに作り直し、リセットや列の移動の結果に合わせる
     el.ontoggle = () => {
-      if (el.open) el.lastElementChild.innerHTML = prefs.order.map(k =>
+      if (!el.open) return;
+      const box = el.lastElementChild;
+      box.innerHTML = prefs.order.map(k =>
         `<label><input type="checkbox" value="${k}"${prefs.visible.includes(k) ? " checked" : ""}${k === "name" ? " disabled" : ""}> ${COLS[k].label}</label>`).join("");
+      // 上下の広いほうに出し、入りきらなければ中を動かせるようにする。右にはみ出すときは左へ戻す
+      const b = el.firstElementChild.getBoundingClientRect(), gap = 8, below = innerHeight - b.bottom - gap, above = b.top - gap;
+      const down = box.scrollHeight <= below || below >= above;
+      box.style.left = Math.max(gap, Math.min(b.left, innerWidth - box.offsetWidth - gap)) + "px";
+      box.style.top = down ? b.bottom + 4 + "px" : "auto";
+      box.style.bottom = down ? "auto" : innerHeight - b.top + 4 + "px";
+      box.style.maxHeight = (down ? below : above) - 4 + "px";
     };
     el.onchange = () => {
       prefs.visible = [...el.querySelectorAll("input:checked")].map(i => i.value);
@@ -94,6 +103,16 @@ const SongTable = (() => {
   document.addEventListener("click", e => {
     for (const el of document.querySelectorAll("details.cols[open]")) if (!el.contains(e.target)) el.open = false;
   });
+
+  for (const b of document.querySelectorAll(".search button")) {
+    // 押しても入力欄の状態を変えない (キーボードが出ていれば出たまま、閉じていれば閉じたまま)
+    b.onmousedown = e => e.preventDefault();
+    b.onclick = () => {
+      const q = b.previousElementSibling;
+      q.value = "";
+      q.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+  }
 
   /** 見出しの右端を引くと幅を変え、見出しを引くと列を動かす。onSort があれば、見出しを押したときに呼ぶ。 */
   function bindHead(el, onChange, onSort) {

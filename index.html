@@ -2,7 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- maximum-scale=1: iPhone で入力欄に触れたときに画面が拡大されるのを止める。指で広げる操作は iOS では効いたまま -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="最近のアルバム">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -12,16 +13,19 @@
 <style>
   :root { color-scheme: light dark; --sub: #8e8e93; --line: rgba(128,128,128,.25); --accent: #fa2d48; }
   [hidden] { display: none !important; }
-  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; padding-bottom: env(safe-area-inset-bottom); }
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   header { position: sticky; top: 0; z-index: 1; padding: calc(env(safe-area-inset-top) + 8px) 12px 8px;
            background: Canvas; border-bottom: 1px solid var(--line); }
   h1 { font-size: 20px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
   h1 button { font-size: 14px; }
   h1 > span { white-space: nowrap; }
+  /* iPhone の縦では 1 行に収まらないので、取得した時刻を「更新」の上に重ねる */
+  @media (max-width: 480px) { h1 > span:last-child { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; } h1 small { font-size: 11px; } }
   .tabs button { font: inherit; font-size: 17px; background: none; border: none; padding: 0; margin-right: 10px; color: var(--sub); }
   .tabs button.on { color: inherit; }
   .tabs a { font-size: 17px; color: var(--sub); text-decoration: none; }
-  #q { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 6px 10px; font-size: 16px;
+  .search { display: block; margin: 0 0 8px; }
+  #q { width: 100%; box-sizing: border-box; margin: 0; padding: 6px 34px 6px 10px; font-size: 16px;
        border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; }
   h2 { font-size: 15px; margin: 0; padding: 12px 12px 4px; color: var(--sub); }
   .pl-icon { flex: none; width: 64px; height: 64px; border-radius: 8px; background: var(--line);
@@ -136,7 +140,6 @@
   .st .pos { color: var(--sub); }
   .view { display: flex; gap: 8px; margin-left: auto; align-items: center; font-size: 13px; }
   .view .cols > summary { border: 1px solid var(--line); border-radius: 14px; padding: 4px 10px; }
-  .view .cols > div { right: 12px; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
   .seg button { font: inherit; color: inherit; border: none; background: none; padding: 4px 12px; cursor: pointer; }
   .seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
@@ -146,7 +149,7 @@
 <body>
 <header>
   <h1><span class="tabs" id="tabs"></span> <span><small id="fetched"></small> <button id="reload">更新</button></span></h1>
-  <input id="q" type="search" placeholder="アルバム・プレイリストを検索" autocomplete="off">
+  <span class="search"><input id="q" type="search" placeholder="アルバム・プレイリストを検索" autocomplete="off"><button aria-label="検索語を消す">×</button></span>
   <div class="chips" id="chips"></div>
 </header>
 <div id="status">読み込み中…</div>
