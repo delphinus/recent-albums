@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>同じ曲の候補</title>
+<style>
+  :root { color-scheme: light dark; --sub: #8e8e93; --line: rgba(128,128,128,.25); --accent: #fa2d48; }
+  body { margin: 0; font: 14px -apple-system, system-ui, sans-serif; padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
+  header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: Canvas;
+           padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 20px; margin: 0; }
+  header a { color: var(--accent); text-decoration: none; font-size: 15px; }
+  button { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 14px; padding: 5px 14px; background: none; cursor: pointer; }
+  button[aria-pressed=true], .yes { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; }
+  #count { margin-left: auto; color: var(--sub); }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 12px; }
+  .hint, .empty { color: var(--sub); margin: 12px 0; }
+  .card { border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; padding: 12px; }
+  .card:first-child { border-color: var(--accent); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .song + .song { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .name button { padding: 0 8px; margin-right: 6px; color: var(--accent); font-weight: 400; }
+  .sub { color: var(--sub); overflow-wrap: anywhere; }
+  .diff { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  .do { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+  .error { color: var(--accent); }
+  @media (max-width: 600px) { .pair { grid-template-columns: 1fr; } .pair > div + div { border-top: 1px solid var(--line); padding-top: 12px; } .do button { flex: 1; padding: 10px; } }
+</style>
+</head>
+<body>
+<header>
+  <a href="/songs">‹ 曲</a><h1>同じ曲の候補</h1>
+  <button data-tab="candidates" aria-pressed="true">候補</button><button data-tab="decided" aria-pressed="false">決めたもの</button>
+  <span id="count"></span>
+</header>
+<main><p class="hint" id="hint"></p><div id="list"><p class="empty">読み込み中…</p></div></main>
+<script src="/play.js"></script>
+<script src="/table.js"></script>
+<script src="/same.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const { CLOUD, esc, fmtTime, fmtDate } = SongTable;
+let data = null, tab = "candidates", busy = false;
+
+function song(r, other, i) {
+  const mark = (k, v) => `<span class="${r[k] === other[k] ? "" : "diff"}">${esc(v)}</span>`;
+  return `<div class="song"><div class="name">${isMac ? `<button data-play="${i}" aria-label="聴く">▶</button>` : ""}${mark("name", r.name)}</div>
+    <div>${mark("artist", r.artist)}</div>
+    <div class="sub">${esc(r.album) || "(アルバム名なし)"}</div>
+    <div class="sub">${fmtTime(r.duration)}・${r.plays} 回・${fmtDate(r.added)} 追加・${esc(CLOUD[r.cloudStatus] ?? r.cloudStatus)}</div></div>`;
+}
+
+function render() {
+  const items = data[tab], left = tab === "candidates";
+  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  $("count").textContent = left ? `残り ${data.total} 組` : "";
+  $("hint").textContent = left ? "よく聴いた順。違うところに下線を引いています。" + (isMac ? "キーボードの 1 で「同じ曲」、2 で「別の曲」を先頭の組に付けます。" : "") : "新しいものから 100 件まで。取り消すと候補に戻ります。";
+  $("list").innerHTML = items.length ? items.map((c, n) => `<div class="card" data-n="${n}">
+    <div class="pair"><div>${c.a.map((r, i) => song(r, c.b[0], i)).join("")}</div><div>${c.b.map((r, i) => song(r, c.a[0], c.a.length + i)).join("")}</div></div>
+    <div class="do">${left ? '<button class="yes" data-op="same">同じ曲</button><button data-op="different">別の曲</button>'
+      : `<b>${c.same ? "同じ曲" : "別の曲"}</b><button data-op="clear">取り消す</button>`}</div></div>`).join("")
+    : `<p class="empty">${left ? "候補はありません" : "まだありません"}</p>`;
+}
+
+async function load() {
+  try {
+    const res = await fetch("/api/same");
+    if (!res.ok) throw new Error(await res.text());
+    data = await res.json();
+    render();
+  } catch (e) {
+    $("list").innerHTML = `<p class="error">取得に失敗しました: ${esc(e.message)}</p>`;
+  }
+}
+
+async function act(n, op) {
+  const c = data?.[tab][n];
+  if (!c || busy) return;
+  busy = true;
+  const card = document.querySelector(`[data-n="${n}"]`);
+  for (const b of card.querySelectorAll("[data-op]")) b.disabled = true;
+  try {
+    await (op === "clear" ? judge(op, ...c.keys) : judge(op, c.a.map(r => r.pid), c.b.map(r => r.pid)));
+    data[tab].splice(n, 1);
+    if (tab === "candidates") data.total--;
+    // まとめた曲が他の組にも出ているときは、組の中身が変わるので取り直す。手元の候補が尽きたときも同じ
+    const pids = new Set([...c.a, ...c.b].map(r => r.pid));
+    const stale = data.candidates.some(d => [...d.a, ...d.b].some(r => pids.has(r.pid)));
+    if (op === "clear" || (op === "same" && stale) || (!data.candidates.length && data.total)) await load();
+    else { data.decided = null; render(); }
+  } catch (e) {
+    card.querySelector(".do").insertAdjacentHTML("beforeend", `<span class="error">保存に失敗しました: ${esc(e.message)}</span>`);
+    for (const b of card.querySelectorAll("[data-op]")) b.disabled = false;
+  }
+  busy = false;
+}
+
+document.onclick = e => {
+  const t = e.target.closest("[data-tab]")?.dataset.tab;
+  if (t) {
+    tab = t;
+    // 決めたものは、判断のたびには取り直さず、開いたときに取る
+    return data?.[t] ? render() : load();
+  }
+  const card = e.target.closest("[data-n]");
+  if (!card) return;
+  const c = data[tab][card.dataset.n], p = e.target.closest("[data-play]");
+  if (p) return playFrom([...c.a, ...c.b], +p.dataset.play, 1);
+  const op = e.target.closest("[data-op]")?.dataset.op;
+  if (op) act(+card.dataset.n, op);
+};
+document.onkeydown = e => {
+  if (tab !== "candidates" || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const op = { 1: "same", 2: "different" }[e.key];
+  if (op) act(0, op);
+};
+load();
+</script>
+</body>
+</html>

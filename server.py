@@ -57,6 +57,7 @@ ICONS = {
 ASSETS = {
     "/play.js": "text/javascript; charset=utf-8",
     "/table.js": "text/javascript; charset=utf-8",
+    "/same.js": "text/javascript; charset=utf-8",
     "/table.css": "text/css; charset=utf-8",
 }
 # player/main.swift の playlistName
@@ -348,6 +349,8 @@ def correct_plays(tracks: list[dict]):
 
 _songs: tuple[tuple, bytes, dict[str, list]] | None = None
 _songs_lock = threading.Lock()
+# 同じ曲かどうかの判断を変えるたびに増やし、曲の一覧を計算し直させる
+_verdict_rev = 0
 
 
 def load_songs() -> tuple[tuple, bytes, dict[str, list]] | None:
@@ -362,7 +365,7 @@ def load_songs() -> tuple[tuple, bytes, dict[str, list]] | None:
         rep = songs.REPLACED_FILE
         with closing(songs.connect(songs.DB_FILE)) as db:
             key = (db.execute("SELECT MAX(at) FROM snapshot").fetchone()[0],
-                   rep.stat().st_mtime_ns if rep.exists() else 0)
+                   rep.stat().st_mtime_ns if rep.exists() else 0, _verdict_rev)
             if _songs is None or _songs[0] != key:
                 data = songs.payload(db, songs.load_replaced(), GENRE_EN)
                 body = gzip.compress(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), 6)
@@ -373,6 +376,52 @@ def load_songs() -> tuple[tuple, bytes, dict[str, list]] | None:
 def get_songs() -> bytes | None:
     s = load_songs()
     return s and s[1]
+
+
+SAME_LIMIT = 100
+SAME_MAX = 100  # 1 度に判断できる曲の数
+
+
+def list_same() -> dict | None:
+    """同じ曲かもしれない組と、最近の判断。"""
+    s = load_songs()
+    if not s:
+        return None
+    rows = [dict(zip(songs.COLUMNS, r)) for r in s[2].values()]
+    by_pid = {r["pid"]: r for r in rows}
+    keys = ("pid", "name", "artist", "album", "duration", "discNumber", "trackNumber", "plays", "added", "cloudStatus")
+
+    def brief(g: list[dict]) -> list[dict]:
+        return [{k: r[k] for k in keys} for r in g]
+
+    with closing(songs.connect(songs.DB_FILE)) as db:
+        links = songs.load_links(db, songs.load_replaced())
+        found = songs.candidates(rows, songs.load_verdicts(db, links)[1])
+        recent = songs.decisions(db, SAME_LIMIT)
+    decided = []
+    for same, *sides in recent:
+        now = [[by_pid[q] for p in side if (q := songs.resolve(p, links)) in by_pid] for side in sides]
+        if all(now):
+            # 取り消すときは、残した時点の persistentID で指定する
+            decided.append({"same": same, "a": brief(now[0]), "b": brief(now[1]), "keys": sides})
+    return {"total": len(found), "candidates": [{"a": brief(g), "b": brief(h)} for g, h in found[:SAME_LIMIT]],
+            "decided": decided}
+
+
+def save_verdict(body: bytes):
+    """{"op": "same" | "different" | "clear", "a": [persistentID], "b": [persistentID]} を台帳に残す。"""
+    global _verdict_rev
+    d = json.loads(body)
+    op, a, b = (d.get(k) for k in ("op", "a", "b")) if isinstance(d, dict) else (None,) * 3
+    for v in (a, b):
+        if not isinstance(v, list) or not 0 < len(v) <= SAME_MAX or not all(isinstance(p, str) and PID_RE.fullmatch(p) for p in v):
+            raise ValueError("曲の指定が正しくない")
+    if not songs.DB_FILE.exists():
+        raise ValueError("曲の台帳がまだ無い")
+    with closing(songs.connect(songs.DB_FILE)) as db:
+        songs.judge(db, op, a, b)
+    with _songs_lock:
+        _verdict_rev += 1
 
 
 def song_table(tracks: list[dict]) -> dict | None:
@@ -562,6 +611,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", (HERE / "replay.html").read_bytes())
         elif u.path == "/songs":
             self._send(200, "text/html; charset=utf-8", (HERE / "songs.html").read_bytes())
+        elif u.path == "/same":
+            self._send(200, "text/html; charset=utf-8", (HERE / "same.html").read_bytes())
+        elif u.path == "/api/same":
+            body = list_same()
+            if body:
+                self._send(200, "application/json; charset=utf-8", json.dumps(body, ensure_ascii=False).encode())
+            else:
+                self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
         elif u.path == "/api/songs":
             body = get_songs()
             if body:
@@ -633,6 +690,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", b"no artwork")
         else:
             self._send(404, "text/plain", b"not found")
+
+    def do_POST(self):
+        # 他のサイトのページから送らせないため、JSON と明示したものだけを受ける。よそのページがこの指定で送ろうとすると
+        # ブラウザが先に OPTIONS で確かめに来るが、それには応じないので届かない
+        length = self.headers.get("Content-Length", "")
+        if self.path != "/api/same":
+            self._send(404, "text/plain", b"not found")
+        elif self.headers.get_content_type() != "application/json" or not length.isdecimal() or int(length) > 20000:
+            self._send(400, "text/plain", b"bad request")
+        else:
+            try:
+                save_verdict(self.rfile.read(int(length)))
+                self._send(200, "application/json", b"{}")
+            except ValueError as e:
+                self._send(400, "text/plain; charset=utf-8", str(e).encode())
 
     def _send(self, code: int, ctype: str, body: bytes, cache: str = "no-store", encoding: str = ""):
         self.send_response(code)

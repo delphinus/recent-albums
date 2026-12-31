@@ -119,6 +119,82 @@ class Ledger(unittest.TestCase):
         self.assertEqual((album["playsStarted"], album["playsFinished"], album["lastPlayed"]), (3, 2, D2))
 
 
+class Same(unittest.TestCase):
+    """同じ曲かどうかを手で決めたときの、組の作り方。"""
+
+    def setUp(self):
+        self.db = songs.connect(Path(":memory:"))
+        self.addCleanup(self.db.close)
+        songs.ingest(self.db, [
+            track("A", 4), track("B", 2, album="Other"), track("C", 1, album="Third"),
+            track("D", 8, name="Song (Original Mix)"), track("E", 1, name="Song", duration=230.0),
+            track("X", 1, name="Intro"), track("Y", 1, name="Intro", album="Other")], at(1), "test")
+
+    def groups(self, replaced=None) -> list[str]:
+        g = {}
+        for r in songs.songs(self.db, replaced or {}):
+            g.setdefault(r["group"], []).append(r["pid"])
+        return sorted("".join(sorted(v)) for v in g.values())
+
+    def candidates(self) -> list[tuple[str, str]]:
+        rows = songs.songs(self.db, {})
+        return [tuple("".join(sorted(r["pid"] for r in g)) for g in p)
+                for p in songs.candidates(rows, songs.load_verdicts(self.db, {})[1])]
+
+    def test_auto(self):
+        self.assertEqual(self.groups(), ["ABC", "D", "E", "X", "Y"])
+        self.assertEqual(self.candidates(), [("ABC", "D")])
+
+    def test_same(self):
+        songs.judge(self.db, "same", ["A", "B", "C"], ["D"])
+        self.assertEqual(self.groups(), ["ABCD", "E", "X", "Y"])
+        self.assertEqual({r["groupPlays"] for r in songs.songs(self.db, {}) if r["pid"] in "ABCD"}, {15})
+        self.assertEqual(self.candidates(), [])
+
+    def test_different(self):
+        songs.judge(self.db, "different", ["A", "B", "C"], ["D"])
+        self.assertEqual((self.groups(), self.candidates()), (["ABC", "D", "E", "X", "Y"], []))
+
+    def test_take_one_out(self):
+        songs.judge(self.db, "different", ["B"], ["A", "C"])
+        self.assertEqual(self.groups(), ["AC", "B", "D", "E", "X", "Y"])
+
+    def test_change_mind(self):
+        songs.judge(self.db, "different", ["B"], ["A", "C"])
+        songs.judge(self.db, "same", ["B"], ["A", "C"])
+        self.assertEqual(self.groups()[0], "ABC")
+        songs.judge(self.db, "same", ["A", "B", "C"], ["D"])
+        songs.judge(self.db, "different", ["D"], ["A", "B", "C"])
+        self.assertEqual(self.groups(), ["ABC", "D", "E", "X", "Y"])
+
+    def test_clear(self):
+        songs.judge(self.db, "same", ["A"], ["D"])
+        songs.judge(self.db, "clear", ["D"], ["A"])
+        self.assertEqual(self.groups()[0], "ABC")
+
+    def test_decisions(self):
+        songs.judge(self.db, "different", ["A", "B", "C"], ["D"])
+        songs.judge(self.db, "same", ["E"], ["A", "B"])
+        got = [(same, *sorted("".join(sorted(s)) for s in sides)) for same, *sides in songs.decisions(self.db, 10)]
+        self.assertEqual(got, [(True, "A", "E"), (False, "ABC", "D")])
+        _, a, b = songs.decisions(self.db, 10)[1]
+        songs.judge(self.db, "clear", a, b)
+        self.assertEqual(self.candidates(), [("ABCE", "D")])
+
+    def test_verdict_follows_replacement(self):
+        songs.judge(self.db, "different", ["B"], ["A", "C"])
+        rest = [track("A", 4), track("C", 1, album="Third")]
+        songs.ingest(self.db, rest + [track("N", 0, album="Other")] + [track(f"F{i}", name=f"Fill {i}") for i in range(9)],
+                     at(5), "test")
+        self.assertIn("AC", self.groups())
+        self.assertIn("N", self.groups())
+
+    def test_bad_request(self):
+        for args in (("same", [], ["A"]), ("same", ["A"], ["A"]), ("x", ["A"], ["B"])):
+            with self.assertRaises(ValueError):
+                songs.judge(self.db, *args)
+
+
 class Period(unittest.TestCase):
     """月間ランキングで、期間中に聴いた回数の数え方。"""
 

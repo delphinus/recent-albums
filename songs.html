@@ -18,6 +18,7 @@
   header { padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; border-bottom: 1px solid var(--line); }
   .bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   h1 { font-size: 20px; margin: 0; }
+  a.chip { color: inherit; text-decoration: none; }
   .bar a { color: var(--accent); text-decoration: none; font-size: 15px; }
   #q { flex: 1 1 200px; max-width: 360px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
   #count { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -76,6 +77,7 @@
     <select id="cloud" aria-label="クラウド上の状況"></select>
     <button class="chip" id="merge" aria-pressed="false">同じ曲をまとめる</button>
     <details id="cols" class="cols"><summary>表示する列</summary><div></div></details>
+    <a class="chip" href="/same">同じ曲の候補</a>
     <button class="chip" id="reset">表示をリセット</button>
   </div>
 </header>
@@ -86,6 +88,7 @@
 </main>
 <script src="/play.js"></script>
 <script src="/table.js"></script>
+<script src="/same.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const { COLS, CLOUD, prefs, esc, fmtTime, fmtDate, fixedAdded, fixedPlays } = SongTable;
@@ -258,10 +261,25 @@ function showInfo(r) {
       ${line("クラウド上の状況", esc(CLOUD[r.cloudStatus] ?? r.cloudStatus))}
     </dl>
     ${why.length ? `<h3>補正した理由</h3><ul>${why.map(w => `<li>${w}</li>`).join("")}</ul>` : ""}
+    ${same.length > 1 && !r.badge ? '<button class="chip" id="apart">この曲は別の曲にする</button>' : ""}
     ${same.length > 1 ? `<h3>同じ曲とみなした曲 (合わせて ${r.groupPlays} 回)</h3><ul>${same.map(s =>
       `<li>${esc(s.album) || "(アルバム名なし)"}<div class="dim">${fmtTime(s.duration)}・${s.plays} 回・${fmtDate(s.added)} 追加・${
         esc(CLOUD[s.cloudStatus] ?? s.cloudStatus)}</div></li>`).join("")}</ul>` : ""}`;
   $("info").hidden = false;
+  if ($("apart")) $("apart").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await judge("different", [r.pid], same.filter(s => s.pid !== r.pid).map(s => s.pid));
+      const top = $("scroll").scrollTop;
+      await fetchSongs();
+      update(true);
+      $("scroll").scrollTop = top;
+      const now = shown.find(s => s.pid === r.pid);
+      now ? showInfo(now) : $("info").hidden = true;
+    } catch (err) {
+      e.target.textContent = "保存に失敗しました: " + err.message;
+    }
+  };
   if (isMac) $("play").onclick = () => playSelected();
   $("close").onclick = () => { $("info").hidden = true; selected = null; draw(); };
 }
@@ -298,8 +316,10 @@ function setup(data) {
   const options = (id, key, label, name) => {
     const n = new Map();
     for (const r of all) if (r[key]) n.set(r[key], (n.get(r[key]) || 0) + 1);
+    const now = $(id).value;
     $(id).innerHTML = `<option value="">${label}</option>` + [...n].sort((a, b) => b[1] - a[1])
       .map(([v, c]) => `<option value="${esc(v)}">${esc(name(v))} (${c.toLocaleString()})</option>`).join("");
+    if (now) $(id).value = now;
   };
   options("genre", "genre", "ジャンル", v => v);
   options("cloud", "cloudStatus", "クラウド上の状況", v => CLOUD[v] ?? v);
@@ -364,11 +384,16 @@ function restore() {
   draw();
 }
 
+async function fetchSongs() {
+  const res = await fetch("/api/songs");
+  if (!res.ok) throw new Error(await res.text());
+  for (const k in ranks) delete ranks[k];
+  setup(await res.json());
+}
+
 (async () => {
   try {
-    const res = await fetch("/api/songs");
-    if (!res.ok) throw new Error(await res.text());
-    setup(await res.json());
+    await fetchSongs();
     $("status").hidden = true;
     document.querySelector("main").hidden = false;
     restore();
