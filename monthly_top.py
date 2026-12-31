@@ -21,6 +21,9 @@ server.py と同じく、プレイリスト「DJ Mix」に入っているか、�
 曲を消して入れ直すと (視聴版を購入版に差し替えるなど) persistentID が変わる。そのままでは、新しい曲に
 写した再生回数がまるごとその月に聴いた回数に見えてしまう。replace で古い曲から新しい曲へ再生の記録を写し、
 対応を REPLACED_FILE に残しておく。控えを読むときに古い persistentID を新しいものに読み替える。
+
+聴いた回数は、iCloud の同期などで Music.app から失われることがある。曲の台帳 (songs.py) があれば、控えの回数に
+台帳の記録を重ねて、失われた回数を補ってから差を取る。
 """
 
 import argparse
@@ -30,9 +33,11 @@ import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import songs
 from server import DJ_MIX_RE, NOT_DJ_MIX_RE
 
 HERE = Path(__file__).resolve().parent
@@ -149,8 +154,12 @@ def resolve(pid: str, rep: dict[str, str]) -> str:
     return pid
 
 
+def raw_counts(d: date) -> dict[str, int]:
+    return json.loads((SNAP_DIR / f"{d.isoformat()}.json").read_text())["counts"]
+
+
 def load_counts(d: date) -> dict[str, int]:
-    counts = json.loads((SNAP_DIR / f"{d.isoformat()}.json").read_text())["counts"]
+    counts = raw_counts(d)
     rep = replaced()
     if not rep:
         return counts
@@ -168,9 +177,29 @@ def is_dj_mix(t: dict, dj_ids: set[str]) -> bool:
     return t["persistentID"] in dj_ids or bool(DJ_MIX_RE.search(album) and not NOT_DJ_MIX_RE.search(album))
 
 
+def snapshot_time(d: date) -> str:
+    """控えを取った時刻 (UTC)。import-tsv で作った控えの takenAt は取り込んだ時刻なので、ダンプを取る朝 5 時とみなす。"""
+    snap = json.loads((SNAP_DIR / f"{d.isoformat()}.json").read_text())
+    return songs.utc(snap["takenAt"] if snap["source"] == "Music.app" else f"{d.isoformat()}T05:00:00")
+
+
+def period_counts(start: date, end: date) -> tuple[dict[str, int], dict[str, int], dict[str, str]]:
+    """期間の始まりと終わりの再生回数と、曲ごとの最後に再生した日。台帳があれば、失われた回数を補う。"""
+    before, after = load_counts(start), load_counts(end)
+    if not songs.DB_FILE.exists():
+        return before, after, {}
+    with closing(songs.connect(songs.DB_FILE)) as db:
+        chains, obs = songs.load_chains(db, replaced())
+    played = {pid: max((r[2] for p in chain for r in obs[p] if r[2]), default="") for pid, chain in chains.items()}
+    # 台帳にまだ無い、追加したばかりの曲は控えの値をそのまま使う
+    before |= songs.plays_at(chains, obs, snapshot_time(start), raw_counts(start))
+    after |= songs.plays_at(chains, obs, snapshot_time(end), raw_counts(end))
+    return before, after, played
+
+
 def period_plays(start: date, end: date, lib: dict) -> dict[str, tuple[int, dict]]:
     """期間中に聴いた曲の {persistentID: (回数, 曲)}。期間の後に消した曲は含めない。"""
-    before, after = load_counts(start), load_counts(end)
+    before, after, played = period_counts(start, end)
     meta = {t["persistentID"]: t for t in lib["tracks"]}
     out = {}
     for pid, n in after.items():
@@ -178,13 +207,19 @@ def period_plays(start: date, end: date, lib: dict) -> dict[str, tuple[int, dict
         t = meta.get(pid)
         if plays < 1 or not t:
             continue
+        # 入れ直した曲では最後に再生した日も失われるので、台帳に残っている日も見る
+        last = max(t.get("playedDate") or "", played.get(pid, ""))
         # 最後に再生した日が期間より前なら、期間中には聴いていない。それでも回数が増えて見えるのは、
         # 始まりの控えに居なかった曲が、昔の再生回数を持ったままライブラリに戻ってきた場合。
         # 控えから取り込んだ曲が iCloud 上の昔のエントリと結び付くと、2012 年の回数を引き継いで
-        # 現れる (2026-08-25 に 20 曲以上)。追加日は取り込んだ日になるので、追加日では見分けられない
-        if not t.get("playedDate") or datetime.fromisoformat(t["playedDate"]).astimezone().date() < start:
+        # 現れる (2026-08-25 に 20 曲以上)。追加日は取り込んだ日になるので、追加日では見分けられない。
+        # 日が分からない曲は、始まりから居て回数が増えたときだけ数える
+        if last:
+            if datetime.fromisoformat(last).astimezone().date() < start:
+                continue
+        elif not played or pid not in before:
             continue
-        out[pid] = (plays, t)
+        out[pid] = (plays, t | {"playedDate": last})
     return out
 
 
@@ -327,6 +362,9 @@ def build_year(year: str, dry_run: bool, lib: dict | None = None) -> dict | None
         # 前の年の大晦日ごろの控えがあれば、それを年のはじめとして使う
         prev = [d for d in snapshots() if d < first and (first - d).days <= EDGE_DAYS]
         cands = prev[-1:] + cands
+    # 年の終わりには、翌年の元日ごろに取った控えを使う。入れないと 12 月に聴いた分が抜ける
+    new_year = date(int(year) + 1, 1, 1)
+    cands += [d for d in snapshots() if d >= new_year and (d - new_year).days <= EDGE_DAYS][:1]
     if len(cands) < 2:
         print(f"{year} 年を集計できる控えが無い", file=sys.stderr)
         return None

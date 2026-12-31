@@ -1,11 +1,14 @@
 """songs.py の補正の決め方を確かめる。python3 -m unittest で流す。"""
 
+import json
 import unittest
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+import monthly_top
 import server
 import songs
 
@@ -114,6 +117,44 @@ class Ledger(unittest.TestCase):
             server.correct_plays(now)
             album = server.group_albums(now, set(), set())[0]
         self.assertEqual((album["playsStarted"], album["playsFinished"], album["lastPlayed"]), (3, 2, D2))
+
+
+class Period(unittest.TestCase):
+    """月間ランキングで、期間中に聴いた回数の数え方。"""
+
+    def run_period(self, start: dict, middle: list, end: dict, now: list) -> dict:
+        with TemporaryDirectory() as d, mock.patch.object(songs, "DB_FILE", Path(d) / "songs.sqlite"), \
+                mock.patch.object(monthly_top, "REPLACED_FILE", Path(d) / "none.json"), \
+                mock.patch.object(monthly_top, "SNAP_DIR", Path(d)):
+            for day, c in ((5, start), (25, end)):
+                (Path(d) / f"2026-01-{day:02}.json").write_text(json.dumps(
+                    {"takenAt": f"2026-01-{day:02}T12:00:00", "source": "Music.app", "counts": c}))
+            fill = [track(f"F{i}", name=f"Fill {i}") for i in range(30)]
+            with closing(songs.connect(songs.DB_FILE)) as db:
+                for day, ts in [*middle, (28, now)]:
+                    songs.ingest(db, fill + ts, at(day), "test")
+            plays = monthly_top.period_plays(date(2026, 1, 5), date(2026, 1, 25), {"tracks": now})
+        return {pid: n for pid, (n, _) in plays.items()}
+
+    def test_lost_plays_are_counted(self):
+        r = self.run_period({"A": 2}, [(1, [track("A", 2)]), (10, [track("A", 5)]), (15, [track("A", 0)])],
+                            {"A": 1}, [track("A", 1, played=D2)])
+        self.assertEqual(r, {"A": 4})
+
+    def test_replaced_song_counts_only_new_plays(self):
+        r = self.run_period({"A": 4}, [(1, [track("A", 4)]), (10, [track("B", 0)])],
+                            {"B": 1}, [track("B", 1, played=D2)])
+        self.assertEqual(r, {"B": 1})
+
+    def test_old_plays_found_later_are_not_counted(self):
+        r = self.run_period({"A": 0}, [(1, [track("A", 0)])], {"A": 0},
+                            [track("A", 0, played="2008-01-01T00:00:00Z")])
+        self.assertEqual(r, {})
+
+    def test_loss_before_period_is_not_counted(self):
+        r = self.run_period({"A": 0}, [(1, [track("A", 3)]), (3, [track("A", 0)])], {"A": 2},
+                            [track("A", 2, played=D2)])
+        self.assertEqual(r, {"A": 2})
 
 
 if __name__ == "__main__":
