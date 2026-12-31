@@ -49,7 +49,7 @@
   aside ul { list-style: none; margin: 0; padding: 0; }
   aside li { padding: 5px 0; border-bottom: 1px solid var(--line); }
   .play { display: inline-block; margin-top: 10px; padding: 5px 14px; border-radius: 14px; background: var(--accent); color: #fff;
-          text-decoration: none; font-weight: 600; }
+          text-decoration: none; font-weight: 600; border: none; cursor: pointer; }
   #close { float: right; border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; }
   @media (max-width: 700px) {
     :root { --row: 52px; }
@@ -89,10 +89,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const { COLS, CLOUD, prefs, esc, fmtTime, fmtDate, fixedAdded, fixedPlays } = SongTable;
-// Mac ではその曲を、iPhone と iPad ではアルバムの一覧と同じショートカットでアルバムを流す
-const playUrl = r => isMac ? songUrl(r.name, r.artist, r.album, r.duration, r.discNumber, r.trackNumber)
-  : "shortcuts://run-shortcut?" + urlParams({ name: "アルバムを再生", input: "text", text: r.album });
-const play = r => { location.href = playUrl(r); };
+// iPhone と iPad では、アルバムの一覧と同じショートカットでアルバムを流す
+const albumUrl = r => "shortcuts://run-shortcut?" + urlParams({ name: "アルバムを再生", input: "text", text: r.album });
 
 const FILTERS = {
   all: ["すべて", () => true],
@@ -248,7 +246,7 @@ function showInfo(r) {
   const same = groups.get(r.group);
   $("info").innerHTML = `<button id="close" aria-label="閉じる">×</button>
     <h2>${esc(r.name)}</h2><div class="dim">${esc(r.artist)}</div>
-    ${isMac || r.album ? `<a class="play" href="${esc(playUrl(r))}">▶ ${isMac ? "再生" : "アルバムを再生"}</a>` : ""}
+    ${isMac ? '<button class="play" id="play">▶ ここから再生</button>' : r.album ? `<a class="play" href="${esc(albumUrl(r))}">▶ アルバムを再生</a>` : ""}
     <h3>この曲</h3><dl>
       ${line("アルバム", esc(r.album))}
       ${line("追加日", fmtDate(r.added) + orig(fixedAdded(r), fmtDate(r.rawAdded)))}
@@ -264,6 +262,7 @@ function showInfo(r) {
       `<li>${esc(s.album) || "(アルバム名なし)"}<div class="dim">${fmtTime(s.duration)}・${s.plays} 回・${fmtDate(s.added)} 追加・${
         esc(CLOUD[s.cloudStatus] ?? s.cloudStatus)}</div></li>`).join("")}</ul>` : ""}`;
   $("info").hidden = false;
+  if (isMac) $("play").onclick = () => playSelected();
   $("close").onclick = () => { $("info").hidden = true; selected = null; draw(); };
 }
 
@@ -327,13 +326,13 @@ $("reset").onclick = () => {
 SongTable.menu($("cols"), () => layout());
 SongTable.bindHead($("head"), () => layout(), setSort);
 $("body").onclick = e => { const row = e.target.closest(".trow"); if (row) select(+row.dataset.i, true); };
-$("body").ondblclick = e => { const row = e.target.closest(".trow"); if (row && isMac) play(shown[+row.dataset.i]); };
+$("body").ondblclick = e => { const row = e.target.closest(".trow"); if (row && isMac) playFrom(shown, +row.dataset.i); };
+function playSelected() {
+  const i = shown.findIndex(r => r.pid === selected);
+  if (i >= 0) playFrom(shown, i);
+}
 $("scroll").onkeydown = e => {
-  if (e.key === "Enter" && isMac) {
-    const r = shown.find(r => r.pid === selected);
-    if (r) play(r);
-    return;
-  }
+  if (e.key === "Enter" && isMac) return playSelected();
   const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (!d || !shown.length) return;
   e.preventDefault();

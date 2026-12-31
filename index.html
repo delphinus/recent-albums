@@ -546,10 +546,13 @@ window.onpopstate = e => {
   window.scrollTo(0, listScroll);
 };
 
-// 中身の曲をダブルクリックすると、その曲を流す (Mac だけ)
+// 中身の曲をダブルクリックすると、その曲から後ろを順に流す (Mac だけ)
 document.getElementById("list").ondblclick = e => {
-  const t = isMac && detail?.data?.tracks[e.target.closest("[data-track]")?.dataset.track];
-  if (t) location.href = songUrl(t.name, t.artist, t.album, t.duration, t.disc, t.no);
+  const row = e.target.closest("[data-track]");
+  if (!isMac || !row || !detail?.data) return;
+  const { tracks, songs } = detail.data, status = songs?.columns.indexOf("cloudStatus");
+  playFrom(tracks.map((t, i) => ({ name: t.name, artist: t.artist, album: t.album, duration: Math.round(t.duration),
+    discNumber: t.disc, trackNumber: t.no, cloudStatus: songs?.rows[i][status] })), +row.dataset.track, 100);
 };
 // シリーズを開く・戻る・ランダムに再生する、アルバムやプレイリストの中身を開く。
 // 行は innerHTML で作り直すので、まとめてここで受ける。再生ボタン (a.play) はリンクのまま流す
