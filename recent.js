@@ -12,12 +12,15 @@
 var DJ_MIX_PLAYLIST = "DJ Mix";
 var FIELDS = ["persistentID", "name", "album", "albumArtist", "artist", "genre",
               "trackNumber", "discNumber", "duration", "dateAdded", "playedCount", "playedDate"];
+// 曲の一覧 (songs.py) だけが使う。ライブラリ全体を取るときにだけ足す
+var SONG_FIELDS = ["year", "kind", "cloudStatus", "favorited"];
 
 function run(argv) {
   var days = Number(argv[0] || 365);
   var since = new Date(Date.now() - days * 86400e3);
   var music = Application("Music");
   var q = music.libraryPlaylists[0].tracks;
+  if (days === 0) FIELDS = FIELDS.concat(SONG_FIELDS);
   var cols = {};
   FIELDS.forEach(function (f) { cols[f] = q[f](); });
   var n = cols.persistentID.length, rows = [];

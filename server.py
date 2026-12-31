@@ -25,16 +25,20 @@ DJ mix かどうかは、プレイリスト「DJ Mix」に曲が入っている�
 """
 
 import argparse
+import gzip
 import json
 import re
 import subprocess
 import threading
 import time
 import unicodedata
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+import songs
 
 HERE = Path(__file__).resolve().parent
 CACHE_DIR = Path.home() / "Library/Caches/recent-albums"
@@ -247,6 +251,7 @@ def refresh_snapshot(days: int) -> dict:
     """Music.app から取り直し、メモリとファイルの両方に置く。"""
     with _lock:
         fetched = fetch_tracks(days)
+        correct_plays(fetched["tracks"])
         snap = {
             "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
@@ -282,6 +287,8 @@ def refresh_library() -> dict:
     global _library
     with _library_lock:
         fetched = fetch_tracks(0)
+        update_songs(fetched["tracks"])
+        correct_plays(fetched["tracks"])
         lib = {
             "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
@@ -295,6 +302,59 @@ def refresh_library() -> dict:
         tmp.write_text(json.dumps(lib, ensure_ascii=False))
         tmp.replace(library_path())
         return lib
+
+
+def update_songs(tracks: list[dict]):
+    """曲の台帳に、いま読んだライブラリを足す。台帳は songs.py init で作っておく。"""
+    if not songs.DB_FILE.exists():
+        return
+    try:
+        with closing(songs.connect(songs.DB_FILE)) as db:
+            n = songs.ingest(db, tracks, songs.utc(datetime.now(timezone.utc)), "Music.app")
+        print(f"songs updated: {n} changed", flush=True)
+    except (ValueError, songs.sqlite3.Error) as e:
+        # 台帳に足せなくても、アルバムやプレイリストの一覧は出せる
+        print(f"songs update failed: {e}", flush=True)
+
+
+def correct_plays(tracks: list[dict]):
+    """曲の再生回数と最後に再生した日を、台帳で補った値に置き換える。台帳が無ければ何もしない。
+
+    台帳に足すのは Music.app の値そのものなので、update_songs より後に呼ぶ。台帳より後に聴いた曲は
+    Music.app の値のほうが大きいことがあるので、大きいほうを使う。
+    """
+    if not songs.DB_FILE.exists():
+        return
+    try:
+        with closing(songs.connect(songs.DB_FILE)) as db:
+            fixed = {r["pid"]: r for r in songs.songs(db, songs.load_replaced())}
+    except songs.sqlite3.Error as e:
+        print(f"songs read failed: {e}", flush=True)
+        return
+    for t in tracks:
+        if r := fixed.get(t["persistentID"]):
+            t["playedCount"] = max(t.get("playedCount") or 0, r["plays"])
+            t["playedDate"] = max(t.get("playedDate") or "", r["played"] or "") or None
+
+
+_songs: tuple[tuple, bytes] | None = None
+_songs_lock = threading.Lock()
+
+
+def get_songs() -> bytes | None:
+    """曲の一覧を gzip した JSON で返す。台帳が無ければ None。計算に数秒掛かるので、変わるまで使い回す。"""
+    global _songs
+    if not songs.DB_FILE.exists():
+        return None
+    with _songs_lock:
+        rep = songs.REPLACED_FILE
+        with closing(songs.connect(songs.DB_FILE)) as db:
+            key = (db.execute("SELECT MAX(at) FROM snapshot").fetchone()[0],
+                   rep.stat().st_mtime_ns if rep.exists() else 0)
+            if _songs is None or _songs[0] != key:
+                data = songs.payload(db, songs.load_replaced(), GENRE_EN)
+                _songs = key, gzip.compress(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), 6)
+        return _songs[1]
 
 
 def get_library() -> dict:
@@ -405,13 +465,14 @@ def refresher(days: int, interval: int):
     while True:
         try:
             if music_running():
+                # 曲の台帳を先に新しくし、最近の一覧にもそれを使う
+                lib = refresh_library()
+                print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
+                      flush=True)
                 snap = refresh_snapshot(days)
                 for a in snap["albums"]:
                     get_artwork(a["artPid"])
                 print(f"refreshed: {len(snap['albums'])} albums", flush=True)
-                lib = refresh_library()
-                print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
-                      flush=True)
                 for s in list_series():
                     for pid in s["artPids"]:
                         get_artwork(pid)
@@ -463,6 +524,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", (HERE / "index.html").read_bytes())
         elif u.path == "/replay":
             self._send(200, "text/html; charset=utf-8", (HERE / "replay.html").read_bytes())
+        elif u.path == "/songs":
+            self._send(200, "text/html; charset=utf-8", (HERE / "songs.html").read_bytes())
+        elif u.path == "/api/songs":
+            body = get_songs()
+            if body:
+                self._send(200, "application/json; charset=utf-8", body, encoding="gzip")
+            else:
+                self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
         elif u.path in ICONS:
             name, ctype = ICONS[u.path]
             self._send(200, ctype, (HERE / name).read_bytes(), cache="max-age=86400")
@@ -526,11 +595,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "text/plain", b"not found")
 
-    def _send(self, code: int, ctype: str, body: bytes, cache: str = "no-store"):
+    def _send(self, code: int, ctype: str, body: bytes, cache: str = "no-store", encoding: str = ""):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.end_headers()
         self.wfile.write(body)
 
