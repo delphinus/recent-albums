@@ -60,6 +60,8 @@
   aside dd { margin: 0; overflow-wrap: anywhere; }
   aside ul { list-style: none; margin: 0; padding: 0; }
   aside li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .play { display: inline-block; margin-top: 10px; padding: 5px 14px; border-radius: 14px; background: var(--accent); color: #fff;
+          text-decoration: none; font-weight: 600; }
   #close { float: right; border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; }
   @media (max-width: 700px) {
     :root { --row: 52px; }
@@ -104,6 +106,14 @@ const fmtDate = s => { if (!s) return ""; const d = new Date(s); return `${d.get
 // 言葉は Music.app の「クラウド上の状況」の列に合わせる。unknown は Music.app の列での表記が分からないので「不明」とする
 const CLOUD = { uploaded: "アップロード済み", subscription: "Apple Music", matched: "一致", purchased: "購入した項目",
                 "no longer available": "利用できなくなりました", removed: "削除済み", duplicate: "重複", unknown: "不明" };
+// Mac では専用のアプリ (player/) がその Mac の Music.app で曲を流す。iPad の Safari も Macintosh と名乗るので、タッチの有無も見る。
+// iPhone と iPad には曲を 1 つ流す手段が無いので、アルバムの一覧と同じショートカットでアルバムを流す
+const isMac = /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints;
+const params = o => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v ?? "")}`).join("&");
+const playUrl = r => isMac
+  ? "recent-albums://play?" + params({ name: r.name, artist: r.artist, album: r.album, duration: r.duration, disc: r.discNumber, no: r.trackNumber })
+  : "shortcuts://run-shortcut?" + params({ name: "アルバムを再生", input: "text", text: r.album });
+const play = r => { location.href = playUrl(r); };
 const fixedAdded = r => r.added !== r.rawAdded, fixedPlays = r => r.plays !== r.rawPlays;
 
 // 既定の列は、Music.app の「曲」の画面の並びに、追加日とクラウド上の状況を足したもの。off の列は選ぶと出る。
@@ -234,15 +244,20 @@ function draw() {
   $("body").innerHTML = html;
 }
 
-function select(i) {
+let infoTimer = 0;
+function select(i, wait) {
   const r = shown[i];
   if (!r) return;
   selected = r.pid;
   const h = rowHeight(), box = $("scroll"), top = i * h, view = box.clientHeight - $("head").offsetHeight;
   if (top < box.scrollTop) box.scrollTop = top;
   else if (top + h > box.scrollTop + view) box.scrollTop = top + h - view;
-  draw();
-  showInfo(r);
+  // 行を作り直すとダブルクリックが届かなくなるので、選んだ印だけを付け替える
+  for (const el of $("body").children) el.classList.toggle("sel", +el.dataset.i === i);
+  clearTimeout(infoTimer);
+  // 情報の欄が開くと表が狭くなり、ダブルクリックの 2 回目が欄に当たることがある。閉じているときは少し待って開く
+  if (wait && $("info").hidden) infoTimer = setTimeout(() => showInfo(r), 300);
+  else showInfo(r);
 }
 
 function showInfo(r) {
@@ -255,6 +270,7 @@ function showInfo(r) {
   const same = groups.get(r.group);
   $("info").innerHTML = `<button id="close" aria-label="閉じる">×</button>
     <h2>${esc(r.name)}</h2><div class="dim">${esc(r.artist)}</div>
+    ${isMac || r.album ? `<a class="play" href="${esc(playUrl(r))}">▶ ${isMac ? "再生" : "アルバムを再生"}</a>` : ""}
     <h3>この曲</h3><dl>
       ${line("アルバム", esc(r.album))}
       ${line("追加日", fmtDate(r.added) + orig(fixedAdded(r), fmtDate(r.rawAdded)))}
@@ -340,8 +356,14 @@ $("cols").onchange = () => {
 };
 document.addEventListener("click", e => { if (!$("cols").contains(e.target)) $("cols").open = false; });
 $("head").onclick = e => { const k = e.target.closest("[data-key]")?.dataset.key; if (k) setSort(k); };
-$("body").onclick = e => { const row = e.target.closest(".row"); if (row) select(+row.dataset.i); };
+$("body").onclick = e => { const row = e.target.closest(".row"); if (row) select(+row.dataset.i, true); };
+$("body").ondblclick = e => { const row = e.target.closest(".row"); if (row && isMac) play(shown[+row.dataset.i]); };
 $("scroll").onkeydown = e => {
+  if (e.key === "Enter" && isMac) {
+    const r = shown.find(r => r.pid === selected);
+    if (r) play(r);
+    return;
+  }
   const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (!d || !shown.length) return;
   e.preventDefault();
@@ -350,7 +372,9 @@ $("scroll").onkeydown = e => {
 };
 let frame = 0;
 $("scroll").onscroll = () => { frame ||= requestAnimationFrame(() => { frame = 0; draw(); }); };
-new ResizeObserver(() => draw()).observe($("scroll"));
+// 高さが変わったときだけ描き直す。幅だけなら行の中身は変わらない
+let height = 0;
+new ResizeObserver(() => { if (height !== $("scroll").clientHeight) { height = $("scroll").clientHeight; draw(); } }).observe($("scroll"));
 narrow.onchange = () => layout();
 
 (async () => {
