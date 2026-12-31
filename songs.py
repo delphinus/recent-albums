@@ -177,11 +177,9 @@ def resolve(pid: str, links: dict[str, str]) -> str:
     return pid
 
 
-def songs(db: sqlite3.Connection, replaced: dict[str, str]) -> list[dict]:
-    """いまライブラリに居る曲を、補正した値を付けて返す。"""
+def load_chains(db: sqlite3.Connection, replaced: dict[str, str]) -> tuple[dict[str, list[str]], dict[str, list[tuple]]]:
+    """いま居る曲ごとの [入れ替える前の曲, ..., 今の曲] と、曲ごとの (at, 回数, 最後に再生した日, 追加日) を古い順に返す。"""
     latest = db.execute("SELECT MAX(at) FROM snapshot").fetchone()[0]
-    if not latest:
-        return []
     # 手で記録した対応を、自動で見つけたものより優先する
     links = dict(db.execute("SELECT old, new FROM link")) | replaced
     seen = {pid: (first, last) for pid, first, last in db.execute("SELECT pid, first_seen, last_seen FROM track")}
@@ -194,11 +192,38 @@ def songs(db: sqlite3.Connection, replaced: dict[str, str]) -> list[dict]:
     for pid, at, n, played, added in db.execute(
             "SELECT pid, at, plays, played_date, date_added FROM observation ORDER BY pid, at"):
         obs[pid].append((at, n, played, added))
+    chains = {pid: sorted(olds[pid], key=lambda p: seen[p]) + [pid]
+              for pid, (_, last) in seen.items() if last == latest}
+    return chains, obs
 
+
+def plays_at(chains: dict[str, list[str]], obs: dict[str, list[tuple]], at: str, counts: dict[str, int]) -> dict[str, int]:
+    """at の時点での、補正した再生回数。counts はその時点の Music.app の値 (monthly_top.py の控え)。
+
+    台帳の記録は週に 1 度しか無い時期もあるので、at までの記録の後ろに counts を足して数える。
+    その時点でまだ居なかった曲は含めない。
+    """
+    out = {}
+    for pid, chain in chains.items():
+        rows = []
+        for p in chain:
+            rows += [(n, played) for t, n, played, _ in obs[p] if t < at]
+            if p in counts:
+                rows.append((counts[p], None))
+        if rows:
+            out[pid] = count_plays(rows)[0]
+    return out
+
+
+def songs(db: sqlite3.Connection, replaced: dict[str, str]) -> list[dict]:
+    """いまライブラリに居る曲を、補正した値を付けて返す。"""
+    chains, obs = load_chains(db, replaced)
     out = []
-    for pid, meta in db.execute("SELECT pid, meta FROM track WHERE last_seen = ?", (latest,)):
+    for pid, meta in db.execute("SELECT pid, meta FROM track"):
+        if pid not in chains:
+            continue
         # 古い曲から順に 1 本につなぐ。新しい曲が 0 回から始まるのは、回数が 0 に戻ったのと同じに扱える
-        chain = sorted(olds[pid], key=lambda p: seen[p]) + [pid]
+        chain = chains[pid]
         rows = [r for p in chain for r in obs[p]]
         plays, lost = count_plays([(r[1], r[2]) for r in rows])
         now = obs[pid][-1]
