@@ -21,14 +21,15 @@
   #q { flex: 1 1 200px; max-width: 360px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
   #count { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; align-items: center; scrollbar-width: none; }
-  .chip, #genre, #cols > summary { flex: none; border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; background: none; }
+  .chip, #genre, #cloud, #cols > summary { flex: none; border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; background: none; }
   .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #genre { max-width: 160px; }
+  #genre, #cloud { max-width: 160px; }
   #cols > summary { list-style: none; cursor: pointer; }
   #cols > summary::-webkit-details-marker { display: none; }
   #cols > div { position: fixed; z-index: 3; margin-top: 4px; padding: 8px 12px; background: Canvas; border: 1px solid var(--line);
                 border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
   #cols label { display: block; padding: 3px 0; }
+  #reset { margin-top: 8px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
   main { flex: 1; min-height: 0; display: flex; }
   #scroll { flex: 1; min-width: 0; overflow: auto; outline: none; }
   .row { display: grid; align-items: center; height: var(--row); min-width: var(--min); grid-template-columns: var(--grid); }
@@ -82,6 +83,7 @@
   <div class="chips">
     <span id="filters" style="display: contents"></span>
     <select id="genre" aria-label="ジャンル"></select>
+    <select id="cloud" aria-label="クラウド上の状況"></select>
     <button class="chip" id="merge" aria-pressed="false">同じ曲をまとめる</button>
     <details id="cols"><summary>表示する列</summary><div></div></details>
   </div>
@@ -99,27 +101,29 @@ const fmtTime = s => s >= 3600
   : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const pad = n => String(n).padStart(2, "0");
 const fmtDate = s => { if (!s) return ""; const d = new Date(s); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`; };
-const CLOUD = { uploaded: "アップロード済み", subscription: "Apple Music", matched: "一致", purchased: "購入済み",
-                "no longer available": "入手不可", removed: "削除済み", duplicate: "重複", unknown: "不明", ineligible: "対象外" };
+// 言葉は Music.app の「クラウド上の状況」の列に合わせる。unknown は Music.app の列での表記が分からないので「不明」とする
+const CLOUD = { uploaded: "アップロード済み", subscription: "Apple Music", matched: "一致", purchased: "購入した項目",
+                "no longer available": "利用できなくなりました", removed: "削除済み", duplicate: "重複", unknown: "不明" };
 const fixedAdded = r => r.added !== r.rawAdded, fixedPlays = r => r.plays !== r.rawPlays;
 
+// 既定の列は、Music.app の「曲」の画面の並びに、追加日とクラウド上の状況を足したもの。off の列は選ぶと出る。
 // width は px。flex を付けた列は、余った幅を分け合う
 const COLS = {
-  name: { label: "曲名", width: 220, flex: 3, text: true,
+  name: { label: "タイトル", width: 220, flex: 3, text: true,
           html: r => esc(r.name) + (merged && r.groupSize > 1 ? `<span class="badge">${r.groupSize} 曲</span>` : "") },
   duration: { label: "時間", width: 66, num: true, html: r => fmtTime(r.duration) },
   artist: { label: "アーティスト", width: 150, flex: 2, text: true },
-  albumArtist: { label: "アルバムアーティスト", width: 150, flex: 2, text: true, off: true },
   album: { label: "アルバム", width: 180, flex: 2, text: true },
-  trackNumber: { label: "トラック", width: 80, num: true, off: true, html: r => r.trackNumber || "" },
   genre: { label: "ジャンル", width: 110, text: true },
-  year: { label: "年", width: 60, num: true, off: true, html: r => r.year || "" },
-  added: { label: "追加日", width: 100, num: true, desc: true, cls: r => fixedAdded(r) ? "fix" : "", html: r => fmtDate(r.added) },
+  favorited: { label: "お気に入り", width: 90, desc: true, html: r => r.favorited ? "★" : "" },
   plays: { label: "再生回数", width: 84, num: true, desc: true, cls: r => fixedPlays(r) ? "fix" : "", html: r => r.plays || "" },
-  groupPlays: { label: "合算", width: 70, num: true, desc: true, html: r => r.groupPlays || "" },
-  played: { label: "最後に再生", width: 100, num: true, desc: true, html: r => fmtDate(r.played) },
-  favorited: { label: "ラブ", width: 56, desc: true, html: r => r.favorited ? "★" : "" },
-  cloudStatus: { label: "クラウド", width: 120, text: true, off: true, html: r => esc(CLOUD[r.cloudStatus] ?? r.cloudStatus) },
+  added: { label: "追加日", width: 100, num: true, desc: true, cls: r => fixedAdded(r) ? "fix" : "", html: r => fmtDate(r.added) },
+  cloudStatus: { label: "クラウド上の状況", width: 160, text: true, cls: r => r.cloudStatus === "no longer available" ? "dim" : "", html: r => esc(CLOUD[r.cloudStatus] ?? r.cloudStatus) },
+  groupPlays: { label: "合算", width: 70, num: true, off: true, desc: true, html: r => r.groupPlays || "" },
+  played: { label: "最後に再生", width: 100, num: true, off: true, desc: true, html: r => fmtDate(r.played) },
+  albumArtist: { label: "アルバムアーティスト", width: 150, flex: 2, text: true, off: true },
+  trackNumber: { label: "トラック番号", width: 100, num: true, off: true, html: r => r.trackNumber || "" },
+  year: { label: "年", width: 60, num: true, off: true, html: r => r.year || "" },
   kind: { label: "種類", width: 190, text: true, off: true },
 };
 const FILTERS = {
@@ -127,15 +131,18 @@ const FILTERS = {
   fixed: ["補正あり", r => fixedAdded(r) || fixedPlays(r)],
   dup: ["同じ曲あり", r => r.groupSize > 1],
   unplayed: ["未再生", r => !(merged ? r.groupPlays : r.plays)],
-  fav: ["ラブ", r => r.favorited],
+  fav: ["お気に入り", r => r.favorited],
 };
 
 let all = [], groups = new Map(), mergedRows = [], shown = [], since = "";
-let query = "", filter = "all", genre = "", selected = null;
+let query = "", filter = "all", genre = "", cloud = "", selected = null;
 const saved = (() => { try { return JSON.parse(localStorage.songs) || {}; } catch { return {}; } })();
 let sortKey = saved.sortKey in COLS ? saved.sortKey : "added", desc = saved.desc ?? true, merged = !!saved.merged;
-let visible = (saved.visible || Object.keys(COLS).filter(k => !COLS[k].off)).filter(k => k in COLS);
-const save = () => { try { localStorage.songs = JSON.stringify({ sortKey, desc, merged, visible }); } catch {} };
+// 既定の列を変える前に保存した設定は、列の選択だけ捨てて新しい既定に合わせる
+if (!saved.v) delete saved.visible;
+const defaultCols = () => Object.keys(COLS).filter(k => !COLS[k].off);
+let visible = (saved.visible || defaultCols()).filter(k => k in COLS);
+const save = () => { try { localStorage.songs = JSON.stringify({ v: 1, sortKey, desc, merged, visible }); } catch {} };
 const narrow = matchMedia("(max-width: 700px)");
 
 // 文字の並べ替えは 5 万行だと比べるたびに遅いので、先に値ごとの順位を付けておく
@@ -168,7 +175,7 @@ const fold = s => s.normalize("NFKC").toLowerCase();
 function update(keepScroll) {
   const terms = fold(query).split(/\s+/).filter(Boolean), test = FILTERS[filter][1];
   shown = sortRows((merged ? mergedRows : all).filter(r =>
-    test(r) && (!genre || r.genre === genre) && terms.every(t => r.text.includes(t))));
+    test(r) && (!genre || r.genre === genre) && (!cloud || r.cloudStatus === cloud) && terms.every(t => r.text.includes(t))));
   const sec = shown.reduce((n, r) => n + r.duration, 0);
   $("count").textContent = `${shown.length.toLocaleString()} 曲、${sec < 36000 ? fmtTime(sec) : Math.round(sec / 3600).toLocaleString() + " 時間"}`;
   if (!keepScroll) $("scroll").scrollTop = 0;
@@ -256,7 +263,7 @@ function showInfo(r) {
       ${line("ジャンル", esc(r.genre))}
       ${line("年", r.year)}
       ${line("種類", esc(r.kind))}
-      ${line("クラウド", esc(CLOUD[r.cloudStatus] ?? r.cloudStatus))}
+      ${line("クラウド上の状況", esc(CLOUD[r.cloudStatus] ?? r.cloudStatus))}
     </dl>
     ${why.length ? `<h3>補正した理由</h3><ul>${why.map(w => `<li>${w}</li>`).join("")}</ul>` : ""}
     ${same.length > 1 ? `<h3>同じ曲とみなした曲 (合わせて ${r.groupPlays} 回)</h3><ul>${same.map(s =>
@@ -295,18 +302,37 @@ function setup(data) {
              added: old.added, rawAdded: old.rawAdded, played: pick("played", -1).played,
              lost: g.reduce((n, r) => n + r.lost, 0), favorited: g.some(r => r.favorited), text: g.map(r => r.text).join(" ") };
   });
-  const n = new Map();
-  for (const r of all) if (r.genre) n.set(r.genre, (n.get(r.genre) || 0) + 1);
-  $("genre").innerHTML = `<option value="">ジャンル</option>` + [...n].sort((a, b) => b[1] - a[1])
-    .map(([g, c]) => `<option value="${esc(g)}">${esc(g)} (${c.toLocaleString()})</option>`).join("");
+  const options = (id, key, label, name) => {
+    const n = new Map();
+    for (const r of all) if (r[key]) n.set(r[key], (n.get(r[key]) || 0) + 1);
+    $(id).innerHTML = `<option value="">${label}</option>` + [...n].sort((a, b) => b[1] - a[1])
+      .map(([v, c]) => `<option value="${esc(v)}">${esc(name(v))} (${c.toLocaleString()})</option>`).join("");
+  };
+  options("genre", "genre", "ジャンル", v => v);
+  options("cloud", "cloudStatus", "クラウド上の状況", v => CLOUD[v] ?? v);
   $("count").title = `${fmtDate(data.since)} からの記録で補正。${new Date(data.fetchedAt).toLocaleString("ja")} 時点`;
 }
 
 $("q").oninput = e => { query = e.target.value; update(); };
 $("genre").onchange = e => { genre = e.target.value; update(); };
+$("cloud").onchange = e => { cloud = e.target.value; update(); };
 $("merge").onclick = () => { merged = !merged; save(); controls(); update(); };
-$("cols").lastElementChild.innerHTML = Object.entries(COLS).map(([k, c]) =>
-  `<label><input type="checkbox" value="${k}"${visible.includes(k) ? " checked" : ""}${k === "name" ? " disabled" : ""}> ${c.label}</label>`).join("");
+function columnMenu() {
+  $("cols").lastElementChild.innerHTML = Object.entries(COLS).map(([k, c]) =>
+    `<label><input type="checkbox" value="${k}"${visible.includes(k) ? " checked" : ""}${k === "name" ? " disabled" : ""}> ${c.label}</label>`).join("")
+    + '<button id="reset">既定に戻す</button>';
+  // 列だけでなく、並べ替えと「同じ曲をまとめる」も最初の状態にする。検索と絞り込みはそのまま
+  $("reset").onclick = () => {
+    visible = defaultCols();
+    [sortKey, desc, merged] = ["added", true, false];
+    save();
+    controls();
+    update();
+    columnMenu();
+    $("cols").open = false;
+  };
+}
+columnMenu();
 $("cols").onchange = () => {
   visible = [...$("cols").querySelectorAll("input:checked")].map(i => i.value);
   save();

@@ -18,6 +18,11 @@ for label in dev.delphinus.recent-albums dev.delphinus.recent-albums-monthly; do
   sed -e "s#@PYTHON@#$python#" -e "s#@DIR@#$dir#" -e "s#@HOME@#$HOME#g" \
     "$dir/launchd/$label.plist.in" > "$dest"
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+  # bootout は終了を待たずに戻る。消える前に bootstrap すると "5: Input/output error" で落ち、止まったままになる
+  for _ in $(seq 30); do
+    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
   launchctl bootstrap "gui/$(id -u)" "$dest"
   echo "installed: $dest (python: $python)"
 done
