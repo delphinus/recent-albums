@@ -6,6 +6,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>曲</title>
+<link rel="stylesheet" href="/table.css">
 <style>
   :root { color-scheme: light dark; --sub: #8e8e93; --line: rgba(128,128,128,.25); --accent: #fa2d48;
           --stripe: rgba(128,128,128,.08); --row: 28px; }
@@ -21,41 +22,20 @@
   #q { flex: 1 1 200px; max-width: 360px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
   #count { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; align-items: center; scrollbar-width: none; }
-  .chip, #genre, #cloud, #cols > summary { flex: none; border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; background: none; }
+  .chip, #genre, #cloud, .cols > summary { flex: none; border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; background: none; }
   .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
   #genre, #cloud { max-width: 160px; }
-  #cols > summary { list-style: none; cursor: pointer; }
-  #cols > summary::-webkit-details-marker { display: none; }
-  #cols > div { position: fixed; z-index: 3; margin-top: 4px; padding: 8px 12px; background: Canvas; border: 1px solid var(--line);
-                border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
-  #cols label { display: block; padding: 3px 0; }
   main { flex: 1; min-height: 0; display: flex; }
   #scroll { flex: 1; min-width: 0; overflow: auto; outline: none; }
-  .row { display: grid; align-items: center; height: var(--row); min-width: var(--min); grid-template-columns: var(--grid); }
-  .row > * { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; }
   #head { position: sticky; top: 0; z-index: 2; background: Canvas; border-bottom: 1px solid var(--line); }
-  #head button { height: 100%; border: none; background: none; text-align: inherit; font-weight: 500; cursor: pointer; }
-  #head button.num { text-align: right; }
   #head .on { font-weight: 700; }
-  #head [data-key] { position: relative; user-select: none; -webkit-user-select: none; }
-  /* 見出しの右端。引くと列の幅が変わる */
-  .grip { position: absolute; top: 0; right: 0; width: 9px; height: 100%; cursor: col-resize; touch-action: none; }
-  .grip::after { content: ""; position: absolute; top: 5px; bottom: 5px; right: 0; width: 1px; background: var(--line); }
-  .grip:hover::after { background: var(--accent); width: 2px; }
-  #head .moving { opacity: .4; }
-  /* 見出しを放すと入る位置 */
-  #head .before { box-shadow: inset 3px 0 var(--accent); }
-  #head .after { box-shadow: inset -3px 0 var(--accent); }
   #body { position: relative; min-width: var(--min); user-select: none; -webkit-user-select: none; }
-  #body .row { position: absolute; left: 0; right: 0; cursor: default; }
-  #body .row.odd { background: var(--stripe); }
-  #body .row.sel { background: var(--accent); color: #fff; }
+  #body .trow { position: absolute; left: 0; right: 0; cursor: default; }
+  #body .trow.odd { background: var(--stripe); }
+  #body .trow.sel { background: var(--accent); color: #fff; }
   .dim { color: var(--sub); }
   .sel .dim, .sel .fix { color: inherit; }
   /* 補正した値。元の値と理由は、行を選ぶと出る */
-  .fix { color: var(--accent); font-weight: 600; }
-  .badge { margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--line); font-size: 11px; }
   .two { line-height: 1.35; }
   .two div { overflow: hidden; text-overflow: ellipsis; }
   #status { padding: 16px 12px; color: var(--sub); }
@@ -75,7 +55,7 @@
     :root { --row: 52px; }
     body { font-size: 15px; }
     #q { font-size: 16px; max-width: none; flex-basis: 100%; order: 1; }
-    #cols { display: none; }
+    .cols { display: none; }
     aside { position: fixed; inset: auto 0 0; z-index: 4; width: auto; max-height: 60vh; background: Canvas;
             border-left: none; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0;
             box-shadow: 0 -6px 24px rgba(0,0,0,.25); padding-bottom: calc(env(safe-area-inset-bottom) + 12px); }
@@ -95,75 +75,36 @@
     <select id="genre" aria-label="ジャンル"></select>
     <select id="cloud" aria-label="クラウド上の状況"></select>
     <button class="chip" id="merge" aria-pressed="false">同じ曲をまとめる</button>
-    <details id="cols"><summary>表示する列</summary><div></div></details>
+    <details id="cols" class="cols"><summary>表示する列</summary><div></div></details>
     <button class="chip" id="reset">表示をリセット</button>
   </div>
 </header>
 <div id="status">読み込み中…</div>
 <main hidden>
-  <div id="scroll" tabindex="0"><div class="row" id="head"></div><div id="body"></div></div>
+  <div id="scroll" tabindex="0"><div class="trow thead" id="head"></div><div id="body"></div></div>
   <aside id="info" hidden></aside>
 </main>
 <script src="/play.js"></script>
+<script src="/table.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const fmtTime = s => s >= 3600
-  ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`
-  : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-const pad = n => String(n).padStart(2, "0");
-const fmtDate = s => { if (!s) return ""; const d = new Date(s); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`; };
-// 言葉は Music.app の「クラウド上の状況」の列に合わせる。unknown は Music.app の列での表記が分からないので「不明」とする
-const CLOUD = { uploaded: "アップロード済み", subscription: "Apple Music", matched: "一致", purchased: "購入した項目",
-                "no longer available": "利用できなくなりました", removed: "削除済み", duplicate: "重複", unknown: "不明" };
+const { COLS, CLOUD, prefs, esc, fmtTime, fmtDate, fixedAdded, fixedPlays } = SongTable;
 // Mac ではその曲を、iPhone と iPad ではアルバムの一覧と同じショートカットでアルバムを流す
 const playUrl = r => isMac ? songUrl(r.name, r.artist, r.album, r.duration, r.discNumber, r.trackNumber)
   : "shortcuts://run-shortcut?" + urlParams({ name: "アルバムを再生", input: "text", text: r.album });
 const play = r => { location.href = playUrl(r); };
-const fixedAdded = r => r.added !== r.rawAdded, fixedPlays = r => r.plays !== r.rawPlays;
 
-// 既定の列は、Music.app の「曲」の画面の並びに、追加日とクラウド上の状況を足したもの。off の列は選ぶと出る。
-// width は px。flex を付けた列は、余った幅を分け合う
-const COLS = {
-  name: { label: "タイトル", width: 220, flex: 3, text: true,
-          html: r => esc(r.name) + (merged && r.groupSize > 1 ? `<span class="badge">${r.groupSize} 曲</span>` : "") },
-  duration: { label: "時間", width: 66, num: true, html: r => fmtTime(r.duration) },
-  artist: { label: "アーティスト", width: 150, flex: 2, text: true },
-  album: { label: "アルバム", width: 180, flex: 2, text: true },
-  genre: { label: "ジャンル", width: 110, text: true },
-  favorited: { label: "お気に入り", width: 90, desc: true, html: r => r.favorited ? "★" : "" },
-  plays: { label: "再生回数", width: 84, num: true, desc: true, cls: r => fixedPlays(r) ? "fix" : "", html: r => r.plays || "" },
-  added: { label: "追加日", width: 100, num: true, desc: true, cls: r => fixedAdded(r) ? "fix" : "", html: r => fmtDate(r.added) },
-  cloudStatus: { label: "クラウド上の状況", width: 160, text: true, cls: r => r.cloudStatus === "no longer available" ? "dim" : "", html: r => esc(CLOUD[r.cloudStatus] ?? r.cloudStatus) },
-  groupPlays: { label: "合算", width: 70, num: true, off: true, desc: true, html: r => r.groupPlays || "" },
-  played: { label: "最後に再生", width: 100, num: true, off: true, desc: true, html: r => fmtDate(r.played) },
-  albumArtist: { label: "アルバムアーティスト", width: 150, flex: 2, text: true, off: true },
-  trackNumber: { label: "トラック番号", width: 100, num: true, off: true, html: r => r.trackNumber || "" },
-  year: { label: "年", width: 60, num: true, off: true, html: r => r.year || "" },
-  kind: { label: "種類", width: 190, text: true, off: true },
-};
 const FILTERS = {
   all: ["すべて", () => true],
   fixed: ["補正あり", r => fixedAdded(r) || fixedPlays(r)],
   dup: ["同じ曲あり", r => r.groupSize > 1],
-  unplayed: ["未再生", r => !(merged ? r.groupPlays : r.plays)],
+  unplayed: ["未再生", r => !(prefs.merged ? r.groupPlays : r.plays)],
   fav: ["お気に入り", r => r.favorited],
 };
 
 let all = [], groups = new Map(), mergedRows = [], shown = [], since = "";
 let query = "", filter = "all", genre = "", cloud = "", selected = null;
-const saved = (() => { try { return JSON.parse(localStorage.songs) || {}; } catch { return {}; } })();
-// 既定の列を変える前に保存した設定は、列の選択だけ捨てて新しい既定に合わせる
-if (!saved.v) delete saved.visible;
-const defaults = () => ({ sortKey: "added", desc: true, merged: false, order: Object.keys(COLS), widths: {},
-                          visible: Object.keys(COLS).filter(k => !COLS[k].off) });
-// order は隠している列も含めた全列の順番。widths は手で変えた列の幅 (px)
-let { sortKey, desc, merged, order, widths, visible } = { ...defaults(), ...saved };
-if (!(sortKey in COLS)) sortKey = "added";
-// 列が後から増えたり減ったりしても、保存した順番を使えるようにする
-order = [...new Set([...order.filter(k => k in COLS), ...Object.keys(COLS)])];
-// 表示のしかたは次に開いたときも使う。検索と絞り込みは、読み込み直したときと戻ってきたときにだけ使う
-const save = () => { try { localStorage.songs = JSON.stringify({ v: 1, sortKey, desc, merged, order, widths, visible }); } catch {} };
+// 列や並べ替えは SongTable.prefs が保存する。検索と絞り込みは、読み込み直したときと戻ってきたときにだけ使う
 const session = (() => {
   const type = performance.getEntriesByType("navigation")[0]?.type;
   if (type !== "reload" && type !== "back_forward") return {};
@@ -191,13 +132,13 @@ function rank(key) {
 
 function sortRows(rows) {
   const val = key => COLS[key].text ? (m => r => r[key] ? m.get(r[key]) : null)(rank(key)) : r => r[key] || null;
-  const main = val(sortKey), sign = desc ? -1 : 1;
+  const main = val(prefs.sortKey), sign = prefs.desc ? -1 : 1;
   const artist = val("artist"), album = val("album"), owner = r => r.albumArtist || r.artist || "";
   // 並べ替えの列が同じ値のときの順番は、降順のときも昇順にする
   const track = (a, b) => a.discNumber - b.discNumber || (a.trackNumber || Infinity) - (b.trackNumber || Infinity) || 0;
   const byAlbum = (a, b) => cmp(album(a), album(b))
     || (sharedAlbums.has(a.album) && owner(a) !== owner(b) ? (owner(a) < owner(b) ? -1 : 1) : 0) || track(a, b);
-  const tie = sortKey === "album" || sortKey === "albumArtist" ? byAlbum : (a, b) => cmp(artist(a), artist(b)) || byAlbum(a, b);
+  const tie = prefs.sortKey === "album" || prefs.sortKey === "albumArtist" ? byAlbum : (a, b) => cmp(artist(a), artist(b)) || byAlbum(a, b);
   const cmp = (a, b) => a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
   return rows.sort((a, b) => {
     const x = main(a), y = main(b);
@@ -226,7 +167,7 @@ const fold = s => s.normalize("NFKC").toLowerCase();
 
 function update(keepScroll) {
   const terms = fold(query).split(/\s+/).filter(Boolean), test = FILTERS[filter][1];
-  shown = sortRows((merged ? mergedRows : all).filter(r =>
+  shown = sortRows((prefs.merged ? mergedRows : all).filter(r =>
     test(r) && (!genre || r.genre === genre) && (!cloud || r.cloudStatus === cloud) && terms.every(t => r.text.includes(t))));
   const sec = shown.reduce((n, r) => n + r.duration, 0);
   $("count").textContent = `${shown.length.toLocaleString()} 曲、${sec < 36000 ? fmtTime(sec) : Math.round(sec / 3600).toLocaleString() + " 時間"}`;
@@ -234,39 +175,36 @@ function update(keepScroll) {
   layout();
 }
 
-const cols = () => narrow.matches ? ["name", sortKey === "name" || sortKey === "artist" || sortKey === "album" ? "added" : sortKey] : order.filter(k => visible.includes(k));
+const cols = () => narrow.matches ? ["name", prefs.sortKey === "name" || prefs.sortKey === "artist" || prefs.sortKey === "album" ? "added" : prefs.sortKey] : SongTable.columns();
 
 function layout() {
   const keys = cols(), root = document.documentElement.style;
-  const w = keys.map(k => widths[k] || COLS[k].width);
-  root.setProperty("--grid", narrow.matches ? "minmax(0, 1fr) auto"
-    : keys.map((k, i) => COLS[k].flex && !widths[k] ? `minmax(${w[i]}px, ${COLS[k].flex}fr)` : `${w[i]}px`).join(" "));
-  root.setProperty("--min", narrow.matches ? "0" : w.reduce((a, b) => a + b, 0) + "px");
+  if (narrow.matches) {
+    root.setProperty("--grid", "minmax(0, 1fr) auto");
+    root.setProperty("--min", "0");
+  } else SongTable.grid(root, keys);
   if (narrow.matches) {
     // 狭い画面には見出しが並ばないので、並べ替えの列を選ぶ欄にする
     $("head").innerHTML = `<select aria-label="並べ替え">${Object.entries(COLS).map(([k, c]) =>
-      `<option value="${k}"${k === sortKey ? " selected" : ""}>${c.label}順</option>`).join("")}</select>
-      <button aria-label="昇順・降順を切り替える">${desc ? "▼" : "▲"}</button>`;
+      `<option value="${k}"${k === prefs.sortKey ? " selected" : ""}>${c.label}順</option>`).join("")}</select>
+      <button aria-label="昇順・降順を切り替える">${prefs.desc ? "▼" : "▲"}</button>`;
     $("head").firstElementChild.onchange = e => setSort(e.target.value);
-    $("head").lastElementChild.onclick = () => setSort(sortKey);
+    $("head").lastElementChild.onclick = () => setSort(prefs.sortKey);
   } else {
-    $("head").innerHTML = keys.map(k => `<button data-key="${k}" class="${COLS[k].num ? "num" : ""}${k === sortKey ? " on" : ""}">${
-      COLS[k].label}${k === sortKey ? (desc ? " ▼" : " ▲") : ""}<span class="grip"></span></button>`).join("");
+    $("head").innerHTML = SongTable.head(keys, true);
   }
   $("body").style.height = shown.length * rowHeight() + "px";
   draw();
 }
 
 function setSort(key) {
-  desc = key === sortKey ? !desc : !!COLS[key].desc;
-  sortKey = key;
-  save();
+  prefs.desc = key === prefs.sortKey ? !prefs.desc : !!COLS[key].desc;
+  prefs.sortKey = key;
+  SongTable.save();
   update();
 }
 
 const rowHeight = () => narrow.matches ? 52 : 28;
-const cell = (r, k) => COLS[k].html ? COLS[k].html(r) : esc(r[k]);
-
 // 見えている行だけを描く
 function draw() {
   const box = $("scroll"), h = rowHeight(), keys = cols();
@@ -275,13 +213,11 @@ function draw() {
   let html = "";
   for (let i = from; i < to; i++) {
     const r = shown[i];
-    const cells = keys.map(k => {
-      const c = COLS[k], cls = `${c.num ? "num " : ""}${c.cls ? c.cls(r) : ""}`;
-      return narrow.matches && k === "name"
-        ? `<span class="two"><div>${cell(r, k)}</div><div class="dim">${esc(r.artist)} — ${esc(r.album)}</div></span>`
-        : `<span class="${cls}">${cell(r, k)}</span>`;
-    }).join("");
-    html += `<div class="row${i % 2 ? " odd" : ""}${r.pid === selected ? " sel" : ""}" data-i="${i}" style="top:${i * h}px">${cells}</div>`;
+    const cells = narrow.matches
+      ? `<span class="two"><div>${SongTable.cell(r, "name")}</div><div class="dim">${esc(r.artist)} — ${esc(r.album)}</div></span>`
+        + SongTable.cells(r, keys.slice(1))
+      : SongTable.cells(r, keys);
+    html += `<div class="trow${i % 2 ? " odd" : ""}${r.pid === selected ? " sel" : ""}" data-i="${i}" style="top:${i * h}px">${cells}</div>`;
   }
   $("body").innerHTML = html;
 }
@@ -340,7 +276,7 @@ function controls() {
     b.onclick = () => { filter = k; controls(); update(); };
     return b;
   }));
-  $("merge").setAttribute("aria-pressed", merged);
+  $("merge").setAttribute("aria-pressed", prefs.merged);
 }
 
 function setup(data) {
@@ -356,7 +292,7 @@ function setup(data) {
     if (g.length === 1) return g[0];
     const pick = (key, sign) => g.reduce((a, b) => !b[key] || a[key] && sign * (a[key] < b[key] ? -1 : 1) <= 0 ? a : b);
     const top = g.reduce((a, b) => b.plays > a.plays ? b : a), old = pick("added", 1);
-    return { ...top, plays: top.groupPlays, rawPlays: g.reduce((n, r) => n + r.rawPlays, 0),
+    return { ...top, badge: true, plays: top.groupPlays, rawPlays: g.reduce((n, r) => n + r.rawPlays, 0),
              added: old.added, rawAdded: old.rawAdded, played: pick("played", -1).played,
              lost: g.reduce((n, r) => n + r.lost, 0), favorited: g.some(r => r.favorited), text: g.map(r => r.text).join(" ") };
   });
@@ -375,92 +311,23 @@ function setup(data) {
 $("q").oninput = e => { query = e.target.value; update(); };
 $("genre").onchange = e => { genre = e.target.value; update(); };
 $("cloud").onchange = e => { cloud = e.target.value; update(); };
-$("merge").onclick = () => { merged = !merged; save(); controls(); update(); };
-function columnMenu() {
-  $("cols").lastElementChild.innerHTML = order.map(k =>
-    `<label><input type="checkbox" value="${k}"${visible.includes(k) ? " checked" : ""}${k === "name" ? " disabled" : ""}> ${COLS[k].label}</label>`).join("");
-}
-columnMenu();
+$("merge").onclick = () => { prefs.merged = !prefs.merged; SongTable.save(); controls(); update(); };
 $("reset").onclick = () => {
-  ({ sortKey, desc, merged, order, widths, visible } = defaults());
+  SongTable.reset();
   query = $("q").value = genre = $("genre").value = cloud = $("cloud").value = "";
   filter = "all";
   selected = null;
   $("info").hidden = true;
-  save();
+  SongTable.save();
   controls();
-  columnMenu();
   $("scroll").scrollLeft = 0;
   update();
 };
 
-// 見出しの右端を引くと幅を変え、見出しを引くと列を動かす
-let drag = null, dragged = false;
-$("head").onpointerdown = e => {
-  const cellEl = e.target.closest("[data-key]");
-  dragged = false;
-  if (!cellEl || e.button) return;
-  const key = cellEl.dataset.key;
-  if (e.target.closest(".grip")) {
-    // 余った幅を分け合う列が残っていると、引いた列以外の幅も動いてしまう。今の幅で全部の列を固定する
-    for (const el of $("head").children) widths[el.dataset.key] = Math.round(el.getBoundingClientRect().width);
-    drag = { key, x: e.clientX, width: widths[key] };
-    capture(e);
-    layout();
-  } else if (e.pointerType !== "touch") {
-    drag = { key, x: e.clientX, move: true };
-  }
-};
-const capture = e => { try { $("head").setPointerCapture(e.pointerId); } catch {} };
-$("head").onpointermove = e => {
-  if (!drag) return;
-  const dx = e.clientX - drag.x;
-  if (!drag.move) {
-    dragged = true;
-    widths[drag.key] = Math.max(40, Math.round(drag.width + dx));
-    layout();
-    return;
-  }
-  // 少し動いただけなら、並べ替えのためのクリックとして扱う
-  if (!dragged && Math.abs(dx) < 6) return;
-  if (!dragged) { dragged = true; capture(e); }
-  drag.to = null;
-  const heads = [...$("head").children];
-  const from = heads.findIndex(el => el.dataset.key === drag.key);
-  heads.forEach((el, i) => {
-    const b = el.getBoundingClientRect(), over = e.clientX >= b.left && e.clientX < b.right;
-    el.classList.toggle("moving", i === from);
-    el.classList.toggle("before", over && i < from);
-    el.classList.toggle("after", over && i > from);
-    if (over && i !== from) drag.to = el.dataset.key;
-  });
-};
-$("head").onpointerup = $("head").onpointercancel = e => {
-  if (!drag) return;
-  if (drag.move && drag.to && e.type === "pointerup") {
-    // 隠している列の位置を保つため、全列の順番の中で動かす
-    const after = order.indexOf(drag.key) < order.indexOf(drag.to);
-    order = order.filter(k => k !== drag.key);
-    order.splice(order.indexOf(drag.to) + (after ? 1 : 0), 0, drag.key);
-    columnMenu();
-  }
-  if (dragged || !drag.move) { save(); layout(); }
-  drag = null;
-};
-$("cols").onchange = () => {
-  visible = [...$("cols").querySelectorAll("input:checked")].map(i => i.value);
-  save();
-  layout();
-};
-document.addEventListener("click", e => { if (!$("cols").contains(e.target)) $("cols").open = false; });
-$("head").onclick = e => {
-  // 列を動かしたり幅を変えたりした後のクリックでは、並べ替えない
-  if (dragged || e.target.closest(".grip")) { dragged = false; return; }
-  const k = e.target.closest("[data-key]")?.dataset.key;
-  if (k) setSort(k);
-};
-$("body").onclick = e => { const row = e.target.closest(".row"); if (row) select(+row.dataset.i, true); };
-$("body").ondblclick = e => { const row = e.target.closest(".row"); if (row && isMac) play(shown[+row.dataset.i]); };
+SongTable.menu($("cols"), () => layout());
+SongTable.bindHead($("head"), () => layout(), setSort);
+$("body").onclick = e => { const row = e.target.closest(".trow"); if (row) select(+row.dataset.i, true); };
+$("body").ondblclick = e => { const row = e.target.closest(".trow"); if (row && isMac) play(shown[+row.dataset.i]); };
 $("scroll").onkeydown = e => {
   if (e.key === "Enter" && isMac) {
     const r = shown.find(r => r.pid === selected);

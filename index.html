@@ -8,6 +8,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>最近のアルバム</title>
+<link rel="stylesheet" href="/table.css">
 <style>
   :root { color-scheme: light dark; --sub: #8e8e93; --line: rgba(128,128,128,.25); --accent: #fa2d48; }
   [hidden] { display: none !important; }
@@ -121,6 +122,24 @@
   .tracks .sub { font-size: 13px; color: var(--sub); }
   .tracks .num { flex: none; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
   .tracks .unheard { color: var(--accent); }
+  /* 曲の一覧 (/songs) と同じ表。横にはみ出すときだけ、表の中で横に動かす */
+  .st { --row: 28px; font-size: 13px; }
+  .st.wide { overflow-x: auto; }
+  .st .thead { position: sticky; top: var(--top, 0); z-index: 1; background: Canvas; border-bottom: 1px solid var(--line); }
+  .st.wide .thead { position: static; }
+  .st .trow { cursor: default; }
+  .st .trow[data-track] { user-select: none; -webkit-user-select: none; }
+  .st .trow.odd { background: rgba(128,128,128,.08); }
+  .st .trow.sel { background: var(--accent); color: #fff; }
+  .st .dim { color: var(--sub); }
+  .st .sel .dim, .st .sel .fix, .st .sel .pos { color: inherit; }
+  .st .pos { color: var(--sub); }
+  .view { display: flex; gap: 8px; margin-left: auto; align-items: center; font-size: 13px; }
+  .view .cols > summary { border: 1px solid var(--line); border-radius: 14px; padding: 4px 10px; }
+  .view .cols > div { right: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .seg button { font: inherit; color: inherit; border: none; background: none; padding: 4px 12px; cursor: pointer; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
   .disc { font-size: 13px; padding: 10px 12px 4px; color: var(--sub); }
 </style>
 </head>
@@ -133,6 +152,7 @@
 <div id="status">読み込み中…</div>
 <div id="list"></div>
 <script src="/play.js"></script>
+<script src="/table.js"></script>
 <script>
 const SHORTCUT = "アルバムを再生";
 const PLAYLIST_SHORTCUT = "プレイリストを再生";
@@ -283,6 +303,40 @@ function replayCards() {
 
 const plays = n => `<span class="num${n ? "" : " unheard"}">${n ? `▶ ${n}` : "未再生"}</span>`;
 
+// アルバムとプレイリストの中は、元のリストと、曲の一覧 (/songs) と同じ表とを切り替えられる。並べ替えと絞り込みは無い。
+// 狭い画面では表の列が入らないので、いつもリストにする
+const narrow = matchMedia("(max-width: 700px)");
+let tableView = (() => { try { return localStorage.detailView !== "list"; } catch { return true; } })();
+const canTable = () => !narrow.matches && !!detail?.data?.songs && detail.data.tracks.length > 0;
+const showTable = () => canTable() && tableView;
+narrow.onchange = () => { if (detail) render(); };
+
+const viewSwitch = () => canTable() ? `<span class="view">
+  ${tableView ? '<details class="cols" id="cols"><summary>表示する列</summary><div></div></details>' : ""}
+  <span class="seg"><button data-show="list" aria-pressed="${!tableView}">リスト</button><button data-show="table" aria-pressed="${tableView}">表</button></span></span>` : "";
+
+/** 表の HTML。no は、先頭の番号の列に出すものを返す関数。列の幅と見出しは layoutTable で入れる。 */
+function songTable(no) {
+  const { columns, rows } = detail.data.songs;
+  detail.rows = rows.map(v => Object.fromEntries(columns.map((c, i) => [c, v[i]])));
+  detail.nos = detail.data.tracks.map(no);
+  return '<div class="st" id="table"><div class="trow thead" id="thead"></div><div id="tbody"></div></div>';
+}
+
+const NO_WIDTH = 52;
+function layoutTable() {
+  const el = document.getElementById("table"), keys = SongTable.columns();
+  if (!el) return;
+  const min = SongTable.grid(el.style, keys, NO_WIDTH);
+  el.classList.toggle("wide", min > el.clientWidth);
+  el.style.setProperty("--top", document.querySelector("header").offsetHeight + "px");
+  document.getElementById("thead").innerHTML = `<span class="num">番号</span>${SongTable.head(keys)}`;
+  document.getElementById("tbody").innerHTML = detail.rows.map((r, i) =>
+    `<div class="trow${i % 2 ? " odd" : ""}${i === detail.selected ? " sel" : ""}" data-track="${i}"><span class="num pos">${
+      detail.nos[i]}</span>${SongTable.cells(r, keys)}</div>`).join("");
+}
+addEventListener("resize", layoutTable);
+
 function albumDetail({ album: a, tracks }) {
   const discs = new Set(tracks.map(t => t.disc)).size > 1;
   // アーティストは、アルバムのアーティストと違う曲 (コンピレーション・DJ mix) だけに出す
@@ -300,10 +354,10 @@ function albumDetail({ album: a, tracks }) {
         <div class="meta"><span>${a.genre ? `${esc(a.genre)} · ` : ""}追加 ${fmtDate(a.dateAdded)}</span>
           <span>${a.tracks} 曲 · ${fmtDur(a.duration)}</span>${a.djMix === "part" ? "<span>一部が mix</span>" : ""}</div>
         <div class="actions"><a class="play-all" href="${runUrl(SHORTCUT, a.album)}">▶ 再生</a>${a.mixPlaylist
-          ? `<a class="mix-only" href="${runUrl(PLAYLIST_SHORTCUT, a.mixPlaylist)}">${a.djMix === "part" ? "mix だけ" : "一部だけ"}</a>` : ""}</div>
+          ? `<a class="mix-only" href="${runUrl(PLAYLIST_SHORTCUT, a.mixPlaylist)}">${a.djMix === "part" ? "mix だけ" : "一部だけ"}</a>` : ""}${viewSwitch()}</div>
       </div>
     </div>
-    ${tracks.length ? `<ol class="tracks">${rows.join("")}</ol>` : '<div id="status">曲の一覧は次の更新で出ます</div>'}`;
+    ${showTable() ? songTable(t => discs ? `${t.disc}-${t.no}` : t.no || "") : tracks.length ? `<ol class="tracks">${rows.join("")}</ol>` : '<div id="status">曲の一覧は次の更新で出ます</div>'}`;
 }
 
 function playlistDetail({ playlist: p, tracks }) {
@@ -320,10 +374,10 @@ function playlistDetail({ playlist: p, tracks }) {
         <div class="title">${esc(p.name)}</div>
         ${p.folder ? `<div class="meta"><span>${esc(p.folder)}</span></div>` : ""}
         <div class="meta"><span>${p.tracks} 曲 · ${fmtDur(p.duration)}</span>${p.smart ? "<span>スマート</span>" : ""}</div>
-        <div class="actions"><a class="play-all" href="${runUrl(PLAYLIST_SHORTCUT, p.name)}">▶ 再生</a></div>
+        <div class="actions"><a class="play-all" href="${runUrl(PLAYLIST_SHORTCUT, p.name)}">▶ 再生</a>${viewSwitch()}</div>
       </div>
     </div>
-    ${tracks.length ? `<ol class="tracks">${rows.join("")}</ol>` : p.tracks ? '<div id="status">曲の一覧は次の更新で出ます</div>' : ""}
+    ${showTable() ? songTable((t, i) => i + 1) : tracks.length ? `<ol class="tracks">${rows.join("")}</ol>` : p.tracks ? '<div id="status">曲の一覧は次の更新で出ます</div>' : ""}
     ${tracks.length && more > 0 ? `<div class="disc">ほか ${more} 曲</div>` : ""}`;
 }
 
@@ -362,6 +416,11 @@ function render() {
     status.textContent = detail.data ? "" : "読み込み中…";
     list.innerHTML = '<div class="detail-head"><button data-close>‹ 戻る</button></div>'
       + (detail.data ? (detail.type === "album" ? albumDetail : playlistDetail)(detail.data) : "");
+    if (document.getElementById("table")) {
+      layoutTable();
+      SongTable.bindHead(document.getElementById("thead"), layoutTable);
+      SongTable.menu(document.getElementById("cols"), layoutTable);
+    }
     return;
   }
   if (query) {
@@ -487,16 +546,28 @@ window.onpopstate = e => {
   window.scrollTo(0, listScroll);
 };
 
-// シリーズを開く・戻る・ランダムに再生する、アルバムやプレイリストの中身を開く。
-// 行は innerHTML で作り直すので、まとめてここで受ける。再生ボタン (a.play) はリンクのまま流す
 // 中身の曲をダブルクリックすると、その曲を流す (Mac だけ)
 document.getElementById("list").ondblclick = e => {
   const t = isMac && detail?.data?.tracks[e.target.closest("[data-track]")?.dataset.track];
   if (t) location.href = songUrl(t.name, t.artist, t.album, t.duration, t.disc, t.no);
 };
+// シリーズを開く・戻る・ランダムに再生する、アルバムやプレイリストの中身を開く。
+// 行は innerHTML で作り直すので、まとめてここで受ける。再生ボタン (a.play) はリンクのまま流す
 document.getElementById("list").onclick = e => {
   if (e.target.closest("a")?.href.startsWith("shortcuts:")) return;
   if (e.target.closest("[data-close]")) return closeDetail();
+  const show = e.target.closest("[data-show]")?.dataset.show;
+  if (show) {
+    tableView = show === "table";
+    try { localStorage.detailView = show; } catch {}
+    return render();
+  }
+  const song = e.target.closest(".trow[data-track]");
+  if (song) {
+    detail.selected = +song.dataset.track;
+    for (const el of document.getElementById("tbody").children) el.classList.toggle("sel", el === song);
+    return;
+  }
   const row = e.target.closest("[data-album], [data-playlist]");
   if (row) return "album" in row.dataset ? openDetail("album", row.dataset.album) : openDetail("playlist", row.dataset.playlist);
   const t = e.target.closest("[data-open], [data-random], [data-back]");
