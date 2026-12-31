@@ -19,6 +19,7 @@
   h1 > span { white-space: nowrap; }
   .tabs button { font: inherit; font-size: 17px; background: none; border: none; padding: 0; margin-right: 10px; color: var(--sub); }
   .tabs button.on { color: inherit; }
+  .tabs a { font-size: 17px; color: var(--sub); text-decoration: none; }
   #q { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 6px 10px; font-size: 16px;
        border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; }
   h2 { font-size: 15px; margin: 0; padding: 12px 12px 4px; color: var(--sub); }
@@ -325,6 +326,14 @@ function playlistDetail({ playlist: p, tracks }) {
 
 const section = (title, rows) => rows.length ? `${title ? `<h2>${title}</h2>` : ""}<ul>${rows.join("")}</ul>` : "";
 
+// 曲の一覧は別の画面 (/songs) にある。タブと同じ見た目で並べる
+function songsLink() {
+  const a = document.createElement("a");
+  a.href = "/songs";
+  a.textContent = "曲";
+  return a;
+}
+
 function render() {
   document.getElementById("tabs").replaceChildren(...Object.entries(VIEWS).map(([k, label]) => {
     const b = document.createElement("button");
@@ -339,7 +348,7 @@ function render() {
       render();
     };
     return b;
-  }));
+  }), songsLink());
   const chips = document.getElementById("chips");
   const list = document.getElementById("list"), status = document.getElementById("status");
   // 中身を開いている間は、検索欄と絞り込みを隠す
