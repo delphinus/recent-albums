@@ -59,6 +59,8 @@ ASSETS = {
     "/table.js": "text/javascript; charset=utf-8",
     "/table.css": "text/css; charset=utf-8",
 }
+# player/main.swift の playlistName
+PLAYER_PLAYLIST = "recent-albums で再生中"
 PID_RE = re.compile(r"[0-9A-F]{16}")
 # アルバム名に mix が単語として入っていれば DJ mix とみなす。ただしシングル・EP と、
 # "(Extended Mix)" や "(Bonus Mix Edition)" のような曲や版の名前に入っているものは除く
@@ -125,7 +127,8 @@ def fetch_playlists() -> list[dict]:
         ["swift", str(HERE / "playlists.swift")],
         capture_output=True, text=True, timeout=180, check=True,
     )
-    playlists = json.loads(out.stdout)
+    # 曲を流すアプリが使うものは、流すたびに中身が変わるので一覧に出さない
+    playlists = [p for p in json.loads(out.stdout) if p["name"] != PLAYER_PLAYLIST]
     playlists.sort(key=lambda p: (natural_key(p["folder"]), natural_key(p["name"])))
     return playlists
 
