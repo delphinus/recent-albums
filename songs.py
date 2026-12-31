@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS observation (
   PRIMARY KEY (pid, at)) WITHOUT ROWID;
 -- 自動で見つけた入れ替え。後で曲名が変わると見つけ直せないので、見つけた時点で残す
 CREATE TABLE IF NOT EXISTS link (old TEXT PRIMARY KEY, new TEXT NOT NULL, at TEXT NOT NULL);
+-- 同じ曲かどうかを手で決めたもの (a < b)
+CREATE TABLE IF NOT EXISTS verdict (
+  a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b)) WITHOUT ROWID;
 """
 
 
@@ -177,11 +180,15 @@ def resolve(pid: str, links: dict[str, str]) -> str:
     return pid
 
 
+def load_links(db: sqlite3.Connection, replaced: dict[str, str]) -> dict[str, str]:
+    # 手で記録した対応を、自動で見つけたものより優先する
+    return dict(db.execute("SELECT old, new FROM link")) | replaced
+
+
 def load_chains(db: sqlite3.Connection, replaced: dict[str, str]) -> tuple[dict[str, list[str]], dict[str, list[tuple]]]:
     """いま居る曲ごとの [入れ替える前の曲, ..., 今の曲] と、曲ごとの (at, 回数, 最後に再生した日, 追加日) を古い順に返す。"""
     latest = db.execute("SELECT MAX(at) FROM snapshot").fetchone()[0]
-    # 手で記録した対応を、自動で見つけたものより優先する
-    links = dict(db.execute("SELECT old, new FROM link")) | replaced
+    links = load_links(db, replaced)
     seen = {pid: (first, last) for pid, first, last in db.execute("SELECT pid, first_seen, last_seen FROM track")}
     olds = defaultdict(list)
     for old in links:
@@ -234,31 +241,140 @@ def songs(db: sqlite3.Connection, replaced: dict[str, str]) -> list[dict]:
             "played": max((r[2] for r in rows if r[2]), default=None),
             "replaced": len(chain) - 1,
         })
-    group_same(out)
+    group_same(out, *load_verdicts(db, load_links(db, replaced)))
     return out
 
 
-def group_same(rows: list[dict]):
+def load_verdicts(db: sqlite3.Connection, links: dict[str, str]) -> tuple[set[tuple], set[tuple]]:
+    """手で決めた (同じ曲の組, 別の曲の組)。入れ替えた曲についての判断は、今の曲に引き継ぐ。"""
+    out = (set(), set())
+    for a, b, same in db.execute("SELECT a, b, same FROM verdict"):
+        a, b = resolve(a, links), resolve(b, links)
+        if a != b:
+            out[0 if same else 1].add((min(a, b), max(a, b)))
+    return out
+
+
+def judge(db: sqlite3.Connection, op: str, a: list[str], b: list[str]):
+    """a の曲と b の曲が、同じ曲か (same)、別の曲か (different) を残す。clear は判断を取り消す。
+
+    前に反対の判断をしていれば、新しいほうに置き換える。
+    """
+    if op not in ("same", "different", "clear") or not a or not b or set(a) & set(b):
+        raise ValueError("判断の指定が正しくない")
+    pairs = [(min(x, y), max(x, y)) for x in a for y in b]
+    # 1 度の判断で足した行は、どれも同じ時刻にする。続けて決めても重ならないよう、秒より細かく残す
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    with db:
+        db.executemany("DELETE FROM verdict WHERE a = ? AND b = ?", pairs)
+        if op == "same":
+            # a どうし、b どうしは既にまとまっているので、1 つ結べば全部つながる
+            db.execute("INSERT INTO verdict VALUES (?, ?, 1, ?)", (*pairs[0], now))
+        elif op == "different":
+            db.executemany("INSERT INTO verdict VALUES (?, ?, 0, ?)", [(*p, now) for p in pairs])
+
+
+def decisions(db: sqlite3.Connection, limit: int) -> list[tuple[bool, list[str], list[str]]]:
+    """これまでの判断を (同じ曲か, 片方の曲, もう片方の曲) で、新しい順に返す。曲は残した時点の persistentID。"""
+    by_time = defaultdict(list)
+    for a, b, same, at in db.execute("SELECT a, b, same, at FROM verdict ORDER BY at DESC, a, b"):
+        by_time[at, same].append((a, b))
+    out = []
+    for (_, same), pairs in list(by_time.items())[:limit]:
+        # 片方の全曲ともう片方の全曲を組にして残してあるので、相手をたどれば元の 2 つに分かれる
+        def partners(p: str) -> list[str]:
+            return [y if x == p else x for x, y in pairs if p in (x, y)]
+        right = partners(pairs[0][0])
+        out.append((bool(same), partners(right[0]), right))
+    return out
+
+
+def group_same(rows: list[dict], same: set[tuple] = frozenset(), different: set[tuple] = frozenset()):
     """曲名とアーティストが同じで長さもほぼ同じ曲を組にし、組の番号と合算の再生回数を付ける。
 
     別のアルバムに入っている同じ曲や、Apple Music の曲と手持ちのファイルを、合わせて数えるためのもの。
-    録音が違うこともあるので、行そのものはまとめない。
+    録音が違うこともあるので、行そのものはまとめない。手で決めた判断 (same / different) があれば、それを優先する。
     """
+    def apart(g: list[dict], h: list[dict]) -> bool:
+        return any((min(x["pid"], y["pid"]), max(x["pid"], y["pid"])) in different for x in g for y in h)
+
     by_name = defaultdict(list)
     for r in rows:
         by_name[norm(r["name"]), norm(r["artist"])].append(r)
-    no = 0
-    for rs in by_name.values():
+    parts: list[list[dict]] = []
+    judged = {p for pair in different for p in pair}
+    for (name, _), rs in by_name.items():
         rs.sort(key=lambda r: r["duration"])
         start = 0
         for i in range(1, len(rs) + 1):
             # 組の先頭と比べる。隣どうしで比べると、少しずつ違う曲が 1 つにつながってしまう
-            if i == len(rs) or rs[i]["duration"] - rs[start]["duration"] >= SAME_SEC:
-                total = sum(r["plays"] for r in rs[start:i])
-                for r in rs[start:i]:
-                    r |= {"group": no, "groupSize": i - start, "groupPlays": total}
-                no += 1
-                start = i
+            if i < len(rs) and rs[i]["duration"] - rs[start]["duration"] < SAME_SEC and name not in GENERIC_NAMES:
+                continue
+            cluster, start = rs[start:i], i
+            if len(cluster) == 1 or not any(r["pid"] in judged for r in cluster):
+                parts.append(cluster)
+                continue
+            split: list[list[dict]] = []
+            for r in cluster:
+                g = next((g for g in split if not apart(g, [r])), None)
+                g.append(r) if g else split.append([r])
+            parts += split
+
+    no_of = {r["pid"]: i for i, g in enumerate(parts) for r in g}
+    for a, b in sorted(same):
+        i, j = no_of.get(a), no_of.get(b)
+        if i is None or j is None or i == j or apart(parts[i], parts[j]):
+            continue
+        for r in parts[j]:
+            no_of[r["pid"]] = i
+        parts[i] += parts[j]
+        parts[j] = []
+    for no, g in enumerate(parts):
+        total = sum(r["plays"] for r in g)
+        for r in g:
+            r |= {"group": no, "groupSize": len(g), "groupPlays": total}
+
+
+# どのアルバムにもある名前。曲名と長さが合っても同じ曲とは限らないので、自動ではまとめない
+GENERIC_NAMES = {"intro", "outro", "id", "interlude", "untitled", "イントロ", "アウトロ"}
+# 同じ曲の候補を探すときに無視する、曲名の書き足し
+EXTRA_RE = re.compile(
+    r"(?i)\s*[(\[][^()\[\]]*\b(?:feat|ft|featuring)\b[^()\[\]]*[)\]]"
+    r"|\s*[(\[](?:mixed|mix cut|original|original mix|original version|album version"
+    r"|remaster(?:ed)?(?: \d+)?|\d+ remaster(?:ed)?)[)\]]"
+    r"|\s+-\s+original mix$|\s+(?:feat|ft)\.?\s.*$")
+NAME_SEP_RE = re.compile(
+    r"(?i)\s*(?:,|、|/|&|\+|\b(?:feat(?:uring)?|ft|vs|pres|presents|x|and|with)\b\.?)\s*")
+
+
+def candidates(rows: list[dict], different: set[tuple]) -> list[tuple[list[dict], list[dict]]]:
+    """別の曲としている組のうち、書き方が違うだけで同じ曲かもしれないもの。よく聴いた順に返す。
+
+    「feat.」や「(Original Mix)」などを除いた曲名が同じで、アーティストの誰かが重なり、長さもほぼ同じもの。
+    """
+    def title(s: str) -> str:
+        return norm(EXTRA_RE.sub("", unicodedata.normalize("NFKC", s)))
+
+    def artists(g: list[dict]) -> set[str]:
+        return {norm(x) for x in NAME_SEP_RE.split(unicodedata.normalize("NFKC", g[0]["artist"] or "")) if x.strip()}
+
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["group"]].append(r)
+    by_title = defaultdict(list)
+    for g in groups.values():
+        by_title[title(g[0]["name"])].append(g)
+    out = []
+    for name, gs in by_title.items():
+        if not name or name in GENERIC_NAMES:
+            continue
+        for i, g in enumerate(gs):
+            for h in gs[i + 1:]:
+                if (abs(g[0]["duration"] - h[0]["duration"]) < SAME_SEC and artists(g) & artists(h)
+                        and not any((min(x["pid"], y["pid"]), max(x["pid"], y["pid"])) in different for x in g for y in h)):
+                    out.append((g, h))
+    out.sort(key=lambda p: sum(r["plays"] for g in p for r in g), reverse=True)
+    return out
 
 
 COLUMNS = ["pid", "name", "artist", "albumArtist", "album", "genre", "discNumber", "trackNumber", "year", "duration",
@@ -268,7 +384,10 @@ COLUMNS = ["pid", "name", "artist", "albumArtist", "album", "genre", "discNumber
 
 def payload(db: sqlite3.Connection, replaced: dict[str, str], genres: dict[str, str]) -> dict:
     """画面に渡す形。5 万曲あるので、列の名前を曲ごとに繰り返さない。"""
-    rows = songs(db, replaced)
+    return pack(db, songs(db, replaced), genres)
+
+
+def pack(db: sqlite3.Connection, rows: list[dict], genres: dict[str, str]) -> dict:
     for r in rows:
         r["genre"] = genres.get(r["genre"] or "", r["genre"] or "")
         r["duration"] = round(r["duration"])
