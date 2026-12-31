@@ -112,6 +112,8 @@
   .play-all { background: var(--accent); color: #fff; }
   .actions .mix-only { margin: 0; font-weight: normal; }
   .tracks li { gap: 10px; padding: 6px 12px; font-size: 15px; }
+  /* ダブルクリックで文字が選択されないようにする */
+  @media (hover: hover) { .tracks li { user-select: none; -webkit-user-select: none; } .tracks li:hover { background: var(--line); } }
   .tracks .no { flex: none; width: 1.8em; text-align: right; color: var(--sub); font-size: 13px; }
   .tracks .small-art { flex: none; width: 40px; height: 40px; border-radius: 4px; background: var(--line); object-fit: cover; }
   .tracks .t { flex: 1; min-width: 0; }
@@ -130,6 +132,7 @@
 </header>
 <div id="status">読み込み中…</div>
 <div id="list"></div>
+<script src="/play.js"></script>
 <script>
 const SHORTCUT = "アルバムを再生";
 const PLAYLIST_SHORTCUT = "プレイリストを再生";
@@ -285,7 +288,7 @@ function albumDetail({ album: a, tracks }) {
   // アーティストは、アルバムのアーティストと違う曲 (コンピレーション・DJ mix) だけに出す
   const rows = tracks.map((t, i) => `
     ${discs && t.disc !== tracks[i - 1]?.disc ? `</ol><div class="disc">ディスク ${t.disc}</div><ol class="tracks">` : ""}
-    <li><span class="no">${t.no || i + 1}</span>
+    <li data-track="${i}"><span class="no">${t.no || i + 1}</span>
       <div class="t"><div>${esc(t.name)}</div>${t.artist && t.artist !== a.artist ? `<div class="sub">${esc(t.artist)}</div>` : ""}</div>
       ${plays(t.plays)}<span class="num">${fmtTime(t.duration)}</span></li>`);
   return `
@@ -305,7 +308,7 @@ function albumDetail({ album: a, tracks }) {
 
 function playlistDetail({ playlist: p, tracks }) {
   const rows = tracks.map((t, i) => `
-    <li><span class="no">${i + 1}</span>
+    <li data-track="${i}"><span class="no">${i + 1}</span>
       <img class="small-art" loading="lazy" src="/art/${t.artPid}" alt="" onerror="this.removeAttribute('src')">
       <div class="t"><div>${esc(t.name)}</div><div class="sub">${esc(t.artist)} — ${esc(t.album)}</div></div>
       ${plays(t.plays)}<span class="num">${fmtTime(t.duration)}</span></li>`);
@@ -486,6 +489,11 @@ window.onpopstate = e => {
 
 // シリーズを開く・戻る・ランダムに再生する、アルバムやプレイリストの中身を開く。
 // 行は innerHTML で作り直すので、まとめてここで受ける。再生ボタン (a.play) はリンクのまま流す
+// 中身の曲をダブルクリックすると、その曲を流す (Mac だけ)
+document.getElementById("list").ondblclick = e => {
+  const t = isMac && detail?.data?.tracks[e.target.closest("[data-track]")?.dataset.track];
+  if (t) location.href = songUrl(t.name, t.artist, t.album, t.duration, t.disc, t.no);
+};
 document.getElementById("list").onclick = e => {
   if (e.target.closest("a")?.href.startsWith("shortcuts:")) return;
   if (e.target.closest("[data-close]")) return closeDetail();

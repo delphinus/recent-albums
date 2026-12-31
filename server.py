@@ -532,6 +532,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, "application/json; charset=utf-8", body, encoding="gzip")
             else:
                 self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
+        elif u.path == "/play.js":
+            self._send(200, "text/javascript; charset=utf-8", (HERE / "play.js").read_bytes())
         elif u.path in ICONS:
             name, ctype = ICONS[u.path]
             self._send(200, ctype, (HERE / name).read_bytes(), cache="max-age=86400")
