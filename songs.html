@@ -2,7 +2,10 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- maximum-scale=1: iPhone で入力欄に触れたときに画面が拡大されるのを止める。指で広げる操作は iOS では効いたまま -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="曲">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>曲</title>
@@ -13,14 +16,18 @@
   [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; font: 13px -apple-system, system-ui, sans-serif; }
+  body { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); display: flex; flex-direction: column; font: 13px -apple-system, system-ui, sans-serif; }
   button, select, input { font: inherit; color: inherit; }
   header { padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; border-bottom: 1px solid var(--line); }
   .bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   h1 { font-size: 20px; margin: 0; }
   a.chip { color: inherit; text-decoration: none; }
   .bar a { color: var(--accent); text-decoration: none; font-size: 15px; }
-  #q { flex: 1 1 200px; max-width: 360px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
+  .search { flex: 1 1 200px; max-width: 360px; }
+  /* ホーム画面から開いたときは、ブラウザの読み込み直しのボタンが無い */
+  #reload { display: none; border: none; background: none; color: var(--accent); font-size: 20px; line-height: 1; padding: 2px 6px; }
+  @media (display-mode: standalone) { #reload { display: block; } }
+  #q { width: 100%; padding: 5px 34px 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
   #count { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; align-items: center; scrollbar-width: none; }
   .chip, #genre, #cloud, .cols > summary { flex: none; border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; background: none; }
@@ -55,7 +62,7 @@
   @media (max-width: 700px) {
     :root { --row: 52px; }
     body { font-size: 15px; }
-    #q { font-size: 16px; max-width: none; flex-basis: 100%; order: 1; }
+    .search { max-width: none; flex-basis: 100%; order: 1; }
     .cols { display: none; }
     aside { position: fixed; inset: auto 0 0; z-index: 4; width: auto; max-height: 60vh; background: Canvas;
             border-left: none; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0;
@@ -68,7 +75,8 @@
   <div class="bar">
     <a href="/">‹ アルバム</a>
     <h1>曲</h1>
-    <input id="q" type="search" placeholder="曲・アーティスト・アルバムを検索" autocomplete="off">
+    <span class="search"><input id="q" type="search" placeholder="曲・アーティスト・アルバムを検索" autocomplete="off"><button aria-label="検索語を消す">×</button></span>
+    <button id="reload" aria-label="読み込み直す">↻</button>
     <span id="count"></span>
   </div>
   <div class="chips">
@@ -328,6 +336,7 @@ function setup(data) {
 }
 
 $("q").oninput = e => { query = e.target.value; update(); };
+$("reload").onclick = () => location.reload();
 $("genre").onchange = e => { genre = e.target.value; update(); };
 $("cloud").onchange = e => { cloud = e.target.value; update(); };
 $("merge").onclick = () => { prefs.merged = !prefs.merged; SongTable.save(); controls(); update(); };

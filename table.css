@@ -15,8 +15,25 @@
 .thead .after { box-shadow: inset -3px 0 var(--accent); }
 .fix { color: var(--accent); font-weight: 600; }
 .badge { margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--line); font-size: 11px; }
-.cols > summary { list-style: none; cursor: pointer; }
+.cols { flex: none; }
+.cols > summary { list-style: none; cursor: pointer; white-space: nowrap; }
 .cols > summary::-webkit-details-marker { display: none; }
-.cols > div { position: fixed; z-index: 3; margin-top: 4px; padding: 8px 12px; background: Canvas; border: 1px solid var(--line);
+.cols > div { position: fixed; z-index: 3; padding: 8px 12px; background: Canvas; border: 1px solid var(--line);
               border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
-.cols label { display: block; padding: 3px 0; }
+.cols > div { box-sizing: border-box; overflow-y: auto; }
+.cols label { display: block; padding: 3px 0; white-space: nowrap; }
+.chip { white-space: nowrap; }
+
+/* 検索欄。iPhone の Safari は消すボタンを出さないので、どのブラウザでも自前のものを出す */
+.search { position: relative; }
+.search:has(input[hidden]) { display: none; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search button { position: absolute; right: 0; top: 0; bottom: 0; width: 34px; padding: 0; border: none; background: none; cursor: pointer; font-size: 0; }
+.search button::after { content: "×"; display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--sub); color: Canvas;
+                        font: 600 14px/17px -apple-system, system-ui, sans-serif; text-align: center; }
+.search input:placeholder-shown + button { display: none; }
+/* 指で使う端末では、文字を大きくして押しやすくする */
+@media (pointer: coarse) {
+  .search input, .chips select { font-size: 16px; }
+  .cols label { padding: 7px 0; font-size: 15px; }
+}

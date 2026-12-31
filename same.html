@@ -2,13 +2,16 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- maximum-scale=1: iPhone で入力欄に触れたときに画面が拡大されるのを止める。指で広げる操作は iOS では効いたまま -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="同じ曲の候補">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>同じ曲の候補</title>
 <style>
   :root { color-scheme: light dark; --sub: #8e8e93; --line: rgba(128,128,128,.25); --accent: #fa2d48; }
-  body { margin: 0; font: 14px -apple-system, system-ui, sans-serif; padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
+  body { margin: 0; font: 14px -apple-system, system-ui, sans-serif; padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 24px) env(safe-area-inset-left); }
   header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: Canvas;
            padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; border-bottom: 1px solid var(--line); }
   h1 { font-size: 20px; margin: 0; }
