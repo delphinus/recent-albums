@@ -3,7 +3,10 @@
 import unittest
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
 
+import server
 import songs
 
 D1, D2 = "2026-01-10T00:00:00Z", "2026-01-20T00:00:00Z"
@@ -99,6 +102,18 @@ class Ledger(unittest.TestCase):
             songs.ingest(self.db, [track("A")], at(2), "test")
         with self.assertRaises(ValueError):
             songs.ingest(self.db, [track(f"F{i}") for i in range(30)], at(1), "test")
+
+    def test_album_uses_corrected_plays(self):
+        with TemporaryDirectory() as d, mock.patch.object(songs, "DB_FILE", Path(d) / "songs.sqlite"), \
+                mock.patch.object(songs, "REPLACED_FILE", Path(d) / "none.json"):
+            with closing(songs.connect(songs.DB_FILE)) as db:
+                songs.ingest(db, [track("A", 3, played=D1), track("B", 1, name="Last", played=D1)], at(1), "test")
+                songs.ingest(db, [track("A", 0), track("B", 1, name="Last", played=D1)], at(2), "test")
+            # 台帳に足した後で B をもう 1 回聴いた
+            now = [track("A", 0, trackNumber=1), track("B", 2, name="Last", played=D2, trackNumber=2)]
+            server.correct_plays(now)
+            album = server.group_albums(now, set(), set())[0]
+        self.assertEqual((album["playsStarted"], album["playsFinished"], album["lastPlayed"]), (3, 2, D2))
 
 
 if __name__ == "__main__":

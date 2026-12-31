@@ -10,8 +10,8 @@ set -euo pipefail
 dir=$(cd "$(dirname "$0")" && pwd)
 python=$(command -v python3)
 
-"$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' ||
-  { echo "Python 3.10 以上が要る: $python" >&2; exit 1; }
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+  { echo "Python 3.11 以上が要る: $python" >&2; exit 1; }
 
 for label in dev.delphinus.recent-albums dev.delphinus.recent-albums-monthly; do
   dest=$HOME/Library/LaunchAgents/$label.plist

@@ -251,6 +251,7 @@ def refresh_snapshot(days: int) -> dict:
     """Music.app から取り直し、メモリとファイルの両方に置く。"""
     with _lock:
         fetched = fetch_tracks(days)
+        correct_plays(fetched["tracks"])
         snap = {
             "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
@@ -287,6 +288,7 @@ def refresh_library() -> dict:
     with _library_lock:
         fetched = fetch_tracks(0)
         update_songs(fetched["tracks"])
+        correct_plays(fetched["tracks"])
         lib = {
             "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
@@ -313,6 +315,26 @@ def update_songs(tracks: list[dict]):
     except (ValueError, songs.sqlite3.Error) as e:
         # 台帳に足せなくても、アルバムやプレイリストの一覧は出せる
         print(f"songs update failed: {e}", flush=True)
+
+
+def correct_plays(tracks: list[dict]):
+    """曲の再生回数と最後に再生した日を、台帳で補った値に置き換える。台帳が無ければ何もしない。
+
+    台帳に足すのは Music.app の値そのものなので、update_songs より後に呼ぶ。台帳より後に聴いた曲は
+    Music.app の値のほうが大きいことがあるので、大きいほうを使う。
+    """
+    if not songs.DB_FILE.exists():
+        return
+    try:
+        with closing(songs.connect(songs.DB_FILE)) as db:
+            fixed = {r["pid"]: r for r in songs.songs(db, songs.load_replaced())}
+    except songs.sqlite3.Error as e:
+        print(f"songs read failed: {e}", flush=True)
+        return
+    for t in tracks:
+        if r := fixed.get(t["persistentID"]):
+            t["playedCount"] = max(t.get("playedCount") or 0, r["plays"])
+            t["playedDate"] = max(t.get("playedDate") or "", r["played"] or "") or None
 
 
 _songs: tuple[tuple, bytes] | None = None
@@ -443,13 +465,14 @@ def refresher(days: int, interval: int):
     while True:
         try:
             if music_running():
+                # 曲の台帳を先に新しくし、最近の一覧にもそれを使う
+                lib = refresh_library()
+                print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
+                      flush=True)
                 snap = refresh_snapshot(days)
                 for a in snap["albums"]:
                     get_artwork(a["artPid"])
                 print(f"refreshed: {len(snap['albums'])} albums", flush=True)
-                lib = refresh_library()
-                print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
-                      flush=True)
                 for s in list_series():
                     for pid in s["artPids"]:
                         get_artwork(pid)
