@@ -53,6 +53,12 @@ ICONS = {
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/favicon.ico": ("apple-touch-icon.png", "image/png"),
 }
+# 複数の画面で共通に使うファイル。更新がすぐ反映されるよう、キャッシュさせない
+ASSETS = {
+    "/play.js": "text/javascript; charset=utf-8",
+    "/table.js": "text/javascript; charset=utf-8",
+    "/table.css": "text/css; charset=utf-8",
+}
 PID_RE = re.compile(r"[0-9A-F]{16}")
 # アルバム名に mix が単語として入っていれば DJ mix とみなす。ただしシングル・EP と、
 # "(Extended Mix)" や "(Bonus Mix Edition)" のような曲や版の名前に入っているものは除く
@@ -337,12 +343,15 @@ def correct_plays(tracks: list[dict]):
             t["playedDate"] = max(t.get("playedDate") or "", r["played"] or "") or None
 
 
-_songs: tuple[tuple, bytes] | None = None
+_songs: tuple[tuple, bytes, dict[str, list]] | None = None
 _songs_lock = threading.Lock()
 
 
-def get_songs() -> bytes | None:
-    """曲の一覧を gzip した JSON で返す。台帳が無ければ None。計算に数秒掛かるので、変わるまで使い回す。"""
+def load_songs() -> tuple[tuple, bytes, dict[str, list]] | None:
+    """曲の一覧を (鍵, gzip した JSON, persistentID ごとの行) で返す。台帳が無ければ None。
+
+    計算に数秒掛かるので、変わるまで使い回す。
+    """
     global _songs
     if not songs.DB_FILE.exists():
         return None
@@ -353,8 +362,30 @@ def get_songs() -> bytes | None:
                    rep.stat().st_mtime_ns if rep.exists() else 0)
             if _songs is None or _songs[0] != key:
                 data = songs.payload(db, songs.load_replaced(), GENRE_EN)
-                _songs = key, gzip.compress(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), 6)
-        return _songs[1]
+                body = gzip.compress(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), 6)
+                _songs = key, body, {r[0]: r for r in data["rows"]}
+        return _songs
+
+
+def get_songs() -> bytes | None:
+    s = load_songs()
+    return s and s[1]
+
+
+def song_table(tracks: list[dict]) -> dict | None:
+    """アルバムやプレイリストの中を曲の一覧と同じ表で出すための行。tracks と同じ順番で返す。"""
+    s = load_songs()
+    if not s:
+        return None
+
+    def bare(t: dict) -> list:
+        # 台帳にまだ無い、追加したばかりの曲
+        d = dict.fromkeys(songs.COLUMNS) | {
+            "pid": t["pid"], "name": t["name"], "artist": t["artist"], "album": t["album"], "discNumber": t["disc"],
+            "trackNumber": t["no"], "duration": round(t["duration"]), "plays": t["plays"], "rawPlays": t["plays"]}
+        return [d[c] for c in songs.COLUMNS]
+
+    return {"columns": songs.COLUMNS, "rows": [s[2].get(t["pid"]) or bare(t) for t in tracks]}
 
 
 def get_library() -> dict:
@@ -469,6 +500,8 @@ def refresher(days: int, interval: int):
                 lib = refresh_library()
                 print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
                       flush=True)
+                # 次に開いたときに待たせないよう、曲の一覧も計算しておく
+                load_songs()
                 snap = refresh_snapshot(days)
                 for a in snap["albums"]:
                     get_artwork(a["artPid"])
@@ -532,8 +565,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, "application/json; charset=utf-8", body, encoding="gzip")
             else:
                 self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
-        elif u.path == "/play.js":
-            self._send(200, "text/javascript; charset=utf-8", (HERE / "play.js").read_bytes())
+        elif u.path in ASSETS:
+            self._send(200, ASSETS[u.path], (HERE / u.path[1:]).read_bytes())
         elif u.path in ICONS:
             name, ctype = ICONS[u.path]
             self._send(200, ctype, (HERE / name).read_bytes(), cache="max-age=86400")
@@ -570,6 +603,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, "text/plain; charset=utf-8", e.stderr.encode())
                 return
             if body:
+                body["songs"] = song_table(body["tracks"])
                 self._send(200, "application/json; charset=utf-8", json.dumps(body, ensure_ascii=False).encode())
             else:
                 self._send(404, "text/plain; charset=utf-8", "見つかりません".encode())

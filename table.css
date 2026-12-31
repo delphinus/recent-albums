@@ -1,0 +1,22 @@
+/* 曲の表。songs.html と、index.html のアルバム・プレイリストの中で使う */
+.trow { display: grid; align-items: center; height: var(--row); min-width: var(--min); grid-template-columns: var(--grid); }
+.trow > * { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.thead button { font: inherit; color: inherit; height: 100%; border: none; background: none; text-align: inherit; font-weight: 500; cursor: pointer; }
+.thead button.num { text-align: right; }
+.thead [data-key] { position: relative; user-select: none; -webkit-user-select: none; }
+/* 見出しの右端。引くと列の幅が変わる */
+.grip { position: absolute; top: 0; right: 0; width: 9px; height: 100%; cursor: col-resize; touch-action: none; }
+.grip::after { content: ""; position: absolute; top: 5px; bottom: 5px; right: 0; width: 1px; background: var(--line); }
+.grip:hover::after { background: var(--accent); width: 2px; }
+.thead .moving { opacity: .4; }
+/* 見出しを放すと入る位置 */
+.thead .before { box-shadow: inset 3px 0 var(--accent); }
+.thead .after { box-shadow: inset -3px 0 var(--accent); }
+.fix { color: var(--accent); font-weight: 600; }
+.badge { margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--line); font-size: 11px; }
+.cols > summary { list-style: none; cursor: pointer; }
+.cols > summary::-webkit-details-marker { display: none; }
+.cols > div { position: fixed; z-index: 3; margin-top: 4px; padding: 8px 12px; background: Canvas; border: 1px solid var(--line);
+              border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.cols label { display: block; padding: 3px 0; }
