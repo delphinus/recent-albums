@@ -45,6 +45,7 @@
 <script src="/play.js"></script>
 <script src="/table.js"></script>
 <script src="/same.js"></script>
+<script src="/pull.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const { CLOUD, esc, fmtTime, fmtDate } = SongTable;
@@ -122,6 +123,7 @@ document.onkeydown = e => {
   const op = { 1: "same", 2: "different" }[e.key];
   if (op) act(0, op);
 };
+onPull = load;
 load();
 </script>
 </body>
