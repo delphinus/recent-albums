@@ -58,6 +58,7 @@ ASSETS = {
     "/play.js": "text/javascript; charset=utf-8",
     "/table.js": "text/javascript; charset=utf-8",
     "/same.js": "text/javascript; charset=utf-8",
+    "/pull.js": "text/javascript; charset=utf-8",
     "/table.css": "text/css; charset=utf-8",
 }
 # player/main.swift の playlistName
@@ -347,6 +348,16 @@ def correct_plays(tracks: list[dict]):
             t["playedDate"] = max(t.get("playedDate") or "", r["played"] or "") or None
 
 
+def refresh_songs():
+    """曲の台帳だけを Music.app から取り直す。プレイリストまで読み直す refresh_library より早く終わる。
+
+    Music.app が起動していないときは何もしない。osascript が起動してしまうため (refresher を参照)。
+    """
+    if songs.DB_FILE.exists() and music_running():
+        with _library_lock:
+            update_songs(fetch_tracks(0)["tracks"])
+
+
 _songs: tuple[tuple, bytes, dict[str, list]] | None = None
 _songs_lock = threading.Lock()
 # 同じ曲かどうかの判断を変えるたびに増やし、曲の一覧を計算し直させる
@@ -620,6 +631,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
         elif u.path == "/api/songs":
+            if "refresh" in parse_qs(u.query, keep_blank_values=True):
+                try:
+                    refresh_songs()
+                except (subprocess.SubprocessError, ValueError) as e:
+                    self._send(500, "text/plain; charset=utf-8", f"Music.app から読めませんでした ({type(e).__name__})".encode())
+                    return
             body = get_songs()
             if body:
                 self._send(200, "application/json; charset=utf-8", body, encoding="gzip")

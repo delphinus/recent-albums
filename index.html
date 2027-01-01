@@ -156,6 +156,7 @@
 <div id="list"></div>
 <script src="/play.js"></script>
 <script src="/table.js"></script>
+<script src="/pull.js"></script>
 <script>
 const SHORTCUT = "アルバムを再生";
 const PLAYLIST_SHORTCUT = "プレイリストを再生";
@@ -626,7 +627,17 @@ async function load(refresh) {
   }
 }
 
-document.getElementById("reload").onclick = () => { playlists = null; series = null; topMonths = null; load(true); };
+async function refresh() {
+  playlists = null;
+  series = null;
+  topMonths = null;
+  detailCache.clear();
+  await load(true);
+  // アルバムやプレイリストの中を開いているときは、中身も取り直す
+  if (detail) await showDetail(detail.type, detail.key);
+}
+onPull = refresh;
+document.getElementById("reload").onclick = refresh;
 // 以前の Slack の通知は ?top=YYYY-MM でランキングを開いていた。リプレイの画面へ移す
 const oldTop = new URLSearchParams(location.search).get("top");
 if (oldTop) location.replace("/replay?month=" + encodeURIComponent(oldTop));
