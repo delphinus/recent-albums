@@ -33,7 +33,7 @@ import threading
 import time
 import unicodedata
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -115,10 +115,13 @@ _art_sem = threading.Semaphore(2)
 
 
 def fetch_tracks(days: int) -> dict:
-    """{"tracks": [...], "djMixIds": [...], "playlists": [...]} を返す。"""
+    """{"tracks": [...], "djMixIds": [...], "playlists": [...]} を返す。
+
+    普段は数秒で済むが、Mac が混んでいると 30 秒以上掛かることがあるので、長めに待つ。
+    """
     out = subprocess.run(
         ["osascript", "-l", "JavaScript", str(HERE / "recent.js"), str(days)],
-        capture_output=True, text=True, timeout=60, check=True,
+        capture_output=True, text=True, timeout=180, check=True,
     )
     return json.loads(out.stdout)
 
@@ -258,22 +261,37 @@ def snapshot_path(days: int) -> Path:
     return CACHE_DIR / f"albums-{days}.json"
 
 
+def store(path: Path, data: dict):
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def recent_tracks(tracks: list[dict], days: int) -> list[dict]:
+    """days 日以内に追加した曲を含むアルバムの、全曲を返す。recent.js に日数を渡したときと同じ絞り方。"""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    albums = {t["album"] for t in tracks if t.get("album") and (t.get("dateAdded") or "") > since}
+    return [t for t in tracks if t.get("album") in albums]
+
+
+def make_snapshot(days: int, fetched: dict, tracks: list[dict]) -> dict:
+    snap = {
+        "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "albums": group_albums(tracks, set(fetched["djMixIds"]), set(fetched["playlists"])),
+        "tracks": track_rows(tracks),
+    }
+    _snapshots[days] = snap
+    store(snapshot_path(days), snap)
+    return snap
+
+
 def refresh_snapshot(days: int) -> dict:
-    """Music.app から取り直し、メモリとファイルの両方に置く。"""
+    """最近の一覧だけを Music.app から取り直す。"""
     with _lock:
         fetched = fetch_tracks(days)
         correct_plays(fetched["tracks"])
-        snap = {
-            "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
-            "tracks": track_rows(fetched["tracks"]),
-        }
-        _snapshots[days] = snap
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = snapshot_path(days).with_suffix(".tmp")
-        tmp.write_text(json.dumps(snap, ensure_ascii=False))
-        tmp.replace(snapshot_path(days))
-        return snap
+        return make_snapshot(days, fetched, fetched["tracks"])
 
 
 def get_snapshot(days: int, force: bool) -> dict:
@@ -293,13 +311,19 @@ def library_path() -> Path:
     return CACHE_DIR / "library.json"
 
 
-def refresh_library() -> dict:
-    """ライブラリ全体のアルバムとプレイリストを取り直し、メモリとファイルの両方に置く。"""
+def refresh_library(days: int | None = None) -> dict:
+    """ライブラリ全体のアルバムとプレイリストを取り直し、メモリとファイルの両方に置く。
+
+    days を渡すと、同じ読み取りから最近の一覧も作る。Music.app が混んでいると 1 回の読み取りに数十秒掛かるので、
+    2 回読まずに済ませる。
+    """
     global _library
     with _library_lock:
         fetched = fetch_tracks(0)
         update_songs(fetched["tracks"])
         correct_plays(fetched["tracks"])
+        if days is not None:
+            make_snapshot(days, fetched, recent_tracks(fetched["tracks"], days))
         lib = {
             "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "albums": group_albums(fetched["tracks"], set(fetched["djMixIds"]), set(fetched["playlists"])),
@@ -308,11 +332,37 @@ def refresh_library() -> dict:
         }
         playlist_art(lib["playlists"], lib["tracks"], lib["albums"])
         _library = lib
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = library_path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(lib, ensure_ascii=False))
-        tmp.replace(library_path())
+        store(library_path(), lib)
         return lib
+
+
+# 取り直しは 1 度に 1 つだけにする。画面はこの状態を見て、終わるのを待つ
+_refresh_lock = threading.Lock()
+_refresh_error = ""
+
+
+def refresh_all(days: int) -> bool:
+    """Music.app から全部を取り直す。既に進めているときは何もせず False を返す。"""
+    global _refresh_error
+    if not _refresh_lock.acquire(blocking=False):
+        return False
+    try:
+        # osascript は Music.app を起動してしまう (refresher を参照)
+        if not music_running():
+            _refresh_error = "Music.app が起動していません"
+            print("refresh skipped: Music is not running", flush=True)
+            return True
+        lib = refresh_library(days)
+        # 次に開いたときに待たせないよう、曲の一覧も計算しておく
+        load_songs()
+        _refresh_error = ""
+        print(f"refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists", flush=True)
+    except Exception as e:  # noqa: BLE001 - 失敗しても、前に取ったもので動き続ける
+        _refresh_error = f"Music.app から読めませんでした ({type(e).__name__})"
+        print(f"refresh failed: {e}", flush=True)
+    finally:
+        _refresh_lock.release()
+    return True
 
 
 def update_songs(tracks: list[dict]):
@@ -346,16 +396,6 @@ def correct_plays(tracks: list[dict]):
         if r := fixed.get(t["persistentID"]):
             t["playedCount"] = max(t.get("playedCount") or 0, r["plays"])
             t["playedDate"] = max(t.get("playedDate") or "", r["played"] or "") or None
-
-
-def refresh_songs():
-    """曲の台帳だけを Music.app から取り直す。プレイリストまで読み直す refresh_library より早く終わる。
-
-    Music.app が起動していないときは何もしない。osascript が起動してしまうため (refresher を参照)。
-    """
-    if songs.DB_FILE.exists() and music_running():
-        with _library_lock:
-            update_songs(fetch_tracks(0)["tracks"])
 
 
 _songs: tuple[tuple, bytes, dict[str, list]] | None = None
@@ -557,29 +597,19 @@ def refresher(days: int, interval: int):
     ライブラリのバックアップのように Music.app を止めて行う作業とぶつかりうる。
     """
     while True:
+        refresh_all(days)
         try:
-            if music_running():
-                # 曲の台帳を先に新しくし、最近の一覧にもそれを使う
-                lib = refresh_library()
-                print(f"library refreshed: {len(lib['albums'])} albums, {len(lib['playlists'])} playlists",
-                      flush=True)
-                # 次に開いたときに待たせないよう、曲の一覧も計算しておく
-                load_songs()
-                snap = refresh_snapshot(days)
-                for a in snap["albums"]:
-                    get_artwork(a["artPid"])
-                print(f"refreshed: {len(snap['albums'])} albums", flush=True)
-                for s in list_series():
-                    for pid in s["artPids"]:
-                        get_artwork(pid)
-                # 初めての回は数千枚になり時間が掛かるが、2 回目からはほぼキャッシュに当たる
-                for p in lib["playlists"]:
-                    for pid in p.get("artPids", []):
-                        get_artwork(pid)
-            else:
-                print("refresh skipped: Music is not running", flush=True)
+            for a in get_snapshot(days, False)["albums"]:
+                get_artwork(a["artPid"])
+            for s in list_series():
+                for pid in s["artPids"]:
+                    get_artwork(pid)
+            # 初めての回は数千枚になり時間が掛かるが、2 回目からはほぼキャッシュに当たる
+            for p in get_library()["playlists"]:
+                for pid in p.get("artPids", []):
+                    get_artwork(pid)
         except Exception as e:  # noqa: BLE001 - 1 回の失敗で定期取得を止めない
-            print(f"refresh failed: {e}", flush=True)
+            print(f"artwork failed: {e}", flush=True)
         time.sleep(interval)
 
 
@@ -630,13 +660,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, "application/json; charset=utf-8", json.dumps(body, ensure_ascii=False).encode())
             else:
                 self._send(404, "text/plain; charset=utf-8", "曲の台帳がまだありません (songs.py init で作る)".encode())
+        elif u.path == "/api/refresh":
+            # 取り直しを始めて、終わるのは待たずに返す。終わったかは /api/status で見る
+            threading.Thread(target=refresh_all, args=(self.default_days,), daemon=True).start()
+            self._send(200, "application/json", b"{}")
+        elif u.path == "/api/status":
+            self._send(200, "application/json; charset=utf-8",
+                       json.dumps({"refreshing": _refresh_lock.locked(), "error": _refresh_error}, ensure_ascii=False).encode())
         elif u.path == "/api/songs":
-            if "refresh" in parse_qs(u.query, keep_blank_values=True):
-                try:
-                    refresh_songs()
-                except (subprocess.SubprocessError, ValueError) as e:
-                    self._send(500, "text/plain; charset=utf-8", f"Music.app から読めませんでした ({type(e).__name__})".encode())
-                    return
             body = get_songs()
             if body:
                 self._send(200, "application/json; charset=utf-8", body, encoding="gzip")
@@ -648,18 +679,12 @@ class Handler(BaseHTTPRequestHandler):
             name, ctype = ICONS[u.path]
             self._send(200, ctype, (HERE / name).read_bytes(), cache="max-age=86400")
         elif u.path == "/api/albums":
-            # keep_blank_values が無いと、値の無い ?refresh が捨てられる
-            q = parse_qs(u.query, keep_blank_values=True)
-            days = int(q.get("days", [self.default_days])[0])
+            days = int(parse_qs(u.query).get("days", [self.default_days])[0])
             try:
-                body = json.dumps(without(get_snapshot(days, "refresh" in q), "tracks"), ensure_ascii=False)
+                body = json.dumps(without(get_snapshot(days, False), "tracks"), ensure_ascii=False)
                 self._send(200, "application/json; charset=utf-8", body.encode())
             except subprocess.CalledProcessError as e:
                 self._send(500, "text/plain; charset=utf-8", e.stderr.encode())
-                return
-            if "refresh" in q:
-                # 検索用の一覧も取り直す。十数秒掛かるので、応答は待たせない
-                threading.Thread(target=refresh_library, daemon=True).start()
         elif u.path in ("/api/search", "/api/playlists", "/api/series"):
             try:
                 if u.path == "/api/search":

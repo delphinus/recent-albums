@@ -123,7 +123,7 @@ document.onkeydown = e => {
   const op = { 1: "same", 2: "different" }[e.key];
   if (op) act(0, op);
 };
-onPull = load;
+onFresh = async () => { if (!busy) await load(); };
 load();
 </script>
 </body>
