@@ -26,7 +26,6 @@
   .search { flex: 1 1 200px; max-width: 360px; }
   /* ホーム画面から開いたときは、ブラウザの読み込み直しのボタンが無い */
   #reload { display: none; border: none; background: none; color: var(--accent); font-size: 20px; line-height: 1; padding: 2px 6px; }
-  #reload:disabled { opacity: .4; }
   @media (display-mode: standalone) { #reload { display: block; } }
   #q { width: 100%; padding: 5px 34px 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; }
   #count { color: var(--sub); margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -338,21 +337,17 @@ function setup(data) {
 }
 
 $("q").oninput = e => { query = e.target.value; update(); };
-// Music.app から取り直し、検索・絞り込み・位置・選んでいる曲はそのままにする
-async function refresh() {
-  await fetchSongs(true);
+// 取り直した中身に差し替える。検索・絞り込み・位置・選んでいる曲はそのままにする
+onFresh = async () => {
+  await fetchSongs();
   const top = $("scroll").scrollTop;
   update(true);
   $("scroll").scrollTop = top;
+  draw();
   const r = !$("info").hidden && shown.find(r => r.pid === selected);
   if (r) showInfo(r);
-}
-onPull = refresh;
-$("reload").onclick = async e => {
-  e.target.disabled = true;
-  try { await refresh(); } catch (err) { alert("更新に失敗しました: " + err.message); }
-  e.target.disabled = false;
 };
+$("reload").onclick = reloadPage;
 $("genre").onchange = e => { genre = e.target.value; update(); };
 $("cloud").onchange = e => { cloud = e.target.value; update(); };
 $("merge").onclick = () => { prefs.merged = !prefs.merged; SongTable.save(); controls(); update(); };
@@ -409,8 +404,8 @@ function restore() {
   draw();
 }
 
-async function fetchSongs(refresh) {
-  const res = await fetch("/api/songs" + (refresh ? "?refresh" : ""));
+async function fetchSongs() {
+  const res = await fetch("/api/songs");
   if (!res.ok) throw new Error(await res.text());
   for (const k in ranks) delete ranks[k];
   setup(await res.json());

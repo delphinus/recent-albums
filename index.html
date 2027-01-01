@@ -611,10 +611,10 @@ document.getElementById("q").oninput = e => {
   }, 250);
 };
 
-async function load(refresh) {
+async function load() {
   document.getElementById("status").textContent = "読み込み中…";
   try {
-    const r = await fetch("/api/albums" + (refresh ? "?refresh" : ""));
+    const r = await fetch("/api/albums");
     if (!r.ok) throw new Error(await r.text());
     const snap = await r.json();
     albums = snap.albums;
@@ -627,17 +627,32 @@ async function load(refresh) {
   }
 }
 
-async function refresh() {
+// 取り直した中身に差し替える。アルバムやプレイリストの中を開いているときは、それも取り直す
+onFresh = async () => {
   playlists = null;
   series = null;
   topMonths = null;
   detailCache.clear();
-  await load(true);
-  // アルバムやプレイリストの中を開いているときは、中身も取り直す
+  await load();
   if (detail) await showDetail(detail.type, detail.key);
+};
+document.getElementById("reload").onclick = async e => {
+  e.target.disabled = true;
+  try { await fetch("/api/refresh"); } catch {}
+  await watchRefresh();
+  e.target.disabled = false;
+};
+// 絞り込みと検索は、読み込み直したときだけ元に戻す (タブと開いている中身は URL に入っている)
+addEventListener("pagehide", () => {
+  try { sessionStorage.albums = JSON.stringify({ genre, state, djMixOnly, query, openSeries }); } catch {}
+});
+if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+  try { ({ genre = "", state = "", djMixOnly = false, openSeries = "" , query = "" } = JSON.parse(sessionStorage.albums)); } catch {}
+  if (query) {
+    document.getElementById("q").value = query;
+    document.getElementById("q").dispatchEvent(new Event("input"));
+  }
 }
-onPull = refresh;
-document.getElementById("reload").onclick = refresh;
 // 以前の Slack の通知は ?top=YYYY-MM でランキングを開いていた。リプレイの画面へ移す
 const oldTop = new URLSearchParams(location.search).get("top");
 if (oldTop) location.replace("/replay?month=" + encodeURIComponent(oldTop));
@@ -651,7 +666,7 @@ for (const type of ["album", "playlist"]) {
     showDetail(type, key);
   }
 }
-load(false);
+load();
 </script>
 </body>
 </html>
